@@ -80,6 +80,19 @@ struct Ui {
       safe = {sa.x * d, sa.y * d, sa.w * d, sa.h * d};
     else
       safe = {0, 0, w, h};
+#if defined(__EMSCRIPTEN__)
+    {
+      // SDL has no safe area in the browser, and the page covers the whole screen
+      // (viewport-fit=cover): a phone on its side has the notch over the canvas. The page's
+      // env(safe-area-inset-*) past the canvas's own edges, in its pixels.
+      float inset[4] = {};  // left, right, top, bottom (web_pre.js)
+      for (int side = 0; side < 4; side++)
+        inset[side] = float(MAIN_THREAD_EM_ASM_DOUBLE({ return Module.h4SafeInset ? Module.h4SafeInset($0) : 0; }, side));
+      const float l = std::max(inset[0], safe.x), t = std::max(inset[2], safe.y);
+      const float r = std::min(w - inset[1], safe.x + safe.w), b = std::min(h - inset[3], safe.y + safe.h);
+      if (r > l && b > t) safe = {l, t, r - l, b - t};
+    }
+#endif
     // Text about 10 points high whatever the screen's density, but at least 40 columns across
     // (a phone held upright).
     const float scale = SDL_GetWindowDisplayScale(win) > 0 ? SDL_GetWindowDisplayScale(win) : d;
@@ -90,7 +103,10 @@ struct Ui {
     s = std::max(2.0f, std::round(h / 360.0f));
     if (safe.w > 64 * Ch()) safe = {safe.x + (safe.w - 64 * Ch()) / 2, safe.y, 64 * Ch(), safe.h};
 #else
-    s = std::max(2.0f, std::min(std::round(10.0f * scale / 8.0f), std::floor(safe.w / (42 * 8.0f))));
+    // ...and at least 34 lines down (a phone on its side: the menu's buttons in sight). The
+    // largest scale that fits both, if smaller; at least 2 where 2 fits (else 1).
+    const float fit = std::max(1.0f, std::floor(std::min(safe.w / (42 * 8.0f), safe.h / (34 * 8.0f))));
+    s = std::max(std::min(2.0f, fit), std::min(std::round(10.0f * scale / 8.0f), fit));
 #endif
     const float m = 1.5f * Ch();
     safe = {safe.x + m, safe.y + m, safe.w - 2 * m, safe.h - 2 * m};

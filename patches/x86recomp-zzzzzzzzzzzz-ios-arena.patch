@@ -1,0 +1,37 @@
+--- a/src/runtime/guest_memory.cpp
++++ b/src/runtime/guest_memory.cpp
+@@ -156,14 +156,31 @@
+     // developer account) may refuse 4 GiB. A 32-bit guest that is not
+     // large-address-aware lives below 2 GiB (the runtime's own regions,
+     // thunks and PEB included): the lower half is enough for it. The
+-    // process checks the EXE's flag (process.cpp).
+-    size = 1ull << 31;
++    // process checks the EXE's flag (process.cpp). A build with a lower
++    // guest top (RECOMP_GUEST_TOP32, guest_memory.h) needs only that much:
++    // a 2 GB device may not give 2 GiB in one piece.
++    size = kGuestTop32;
+     p = mmap(hint, size, PROT_NONE, kReserveFlags, -1, 0);
+     if (p != MAP_FAILED)
+-      std::fprintf(stderr, "GuestMemory: 4 GiB refused, using a 2 GiB arena\n");
++      std::fprintf(stderr, "GuestMemory: 4 GiB refused, using a %llu MiB arena\n",
++                   (unsigned long long)(size >> 20));
+   }
+   if (p == MAP_FAILED) {
+     std::perror("GuestMemory::Reserve mmap");
++    // The largest piece the host would give, for the log.
++    uint64_t lo = 0, hi = size;
++    while (hi - lo > (64ull << 20)) {
++      const uint64_t mid = (lo + hi) / 2;
++      void* t = mmap(nullptr, mid, PROT_NONE, kReserveFlags, -1, 0);
++      if (t == MAP_FAILED) {
++        hi = mid;
++      } else {
++        munmap(t, mid);
++        lo = mid;
++      }
++    }
++    std::fprintf(stderr, "GuestMemory: %llu MiB asked; the host gives about %llu MiB in one piece\n",
++                 (unsigned long long)(size >> 20), (unsigned long long)(lo >> 20));
+     return false;
+   }
+   base_ = static_cast<uint8_t*>(p);

@@ -148,6 +148,26 @@ function h4RunWorker(source, data, onMessage) {
     w.postMessage(data);
   });
 }
+// The page's safe area (env(safe-area-inset-*): the notch of a phone on its side, the page
+// covering the screen) past the canvas's own edges, in the canvas's pixels: side 0 left, 1 right,
+// 2 top, 3 bottom. SDL has none in the browser (the installer's screen, installer.cpp).
+Module.h4SafeInset = function (side) {
+  const c = Module.canvas;
+  if (!c) return 0;
+  let p = Module.h4InsetProbe;
+  if (!p) {
+    p = document.createElement('div');
+    p.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) ' +
+      'env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+    document.body.appendChild(p);
+    Module.h4InsetProbe = p;
+  }
+  const st = getComputedStyle(p), r = c.getBoundingClientRect();
+  if (!(r.width > 0)) return 0;
+  const css = [parseFloat(st.paddingLeft) - r.left, parseFloat(st.paddingRight) - (innerWidth - r.right),
+               parseFloat(st.paddingTop) - r.top, parseFloat(st.paddingBottom) - (innerHeight - r.bottom)][side];
+  return Math.max(0, css || 0) * c.width / r.width;
+};
 // A line in the game's log (the page's box shows it, and keeps it when the tab is closed).
 function h4Log(err, t) {
   const f = err ? Module.printErr : Module.print;
