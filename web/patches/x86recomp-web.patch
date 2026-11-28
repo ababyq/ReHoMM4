@@ -580,7 +580,7 @@
  bool GuestMemory::Reserve(unsigned bits) {
  #if defined(_WIN32)
    SYSTEM_INFO si{};
-@@ -180,7 +211,7 @@
+@@ -197,7 +228,7 @@
    *end = (uint64_t(va) + size + mask) & ~mask;
  }
  
@@ -589,7 +589,7 @@
  bool GuestMemory::HostPageInUse(uint64_t host_off) const {
    for (uint64_t g = host_off / kPageSize, n = host_page_ / kPageSize; n--; g++)
      if (pages_[g] & kCommitted) return true;
-@@ -188,7 +219,7 @@
+@@ -205,7 +236,7 @@
  }
  #endif
  
@@ -598,7 +598,7 @@
  bool GuestMemory::Commit(gaddr va, uint64_t size, Prot prot) {
    if (!size) return true;
    if (!InRange(va, size)) return false;
-@@ -218,7 +249,7 @@
+@@ -235,7 +266,7 @@
    return true;
  }
  

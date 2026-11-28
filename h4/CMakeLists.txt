@@ -25,6 +25,12 @@ set(X86RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/x86recomp"
     CACHE PATH "x86recomp source tree")
 
 enable_testing()
+if(IOS)
+  # The guest's address space: 1.25 GiB as on the web (web/CMakeLists.txt), not Windows'
+  # 2 GiB: without the extended-virtual-addressing entitlement (a free developer account) a
+  # 2 GB iPad would not give 2 GiB in one piece. The game reserves far less.
+  add_compile_definitions(RECOMP_GUEST_TOP32=0x50000000u)
+endif()
 add_subdirectory("${X86RECOMP_DIR}" x86recomp)
 
 # The game: runtime + HLE + lifted code (generated/, produced by recomp_lift).
