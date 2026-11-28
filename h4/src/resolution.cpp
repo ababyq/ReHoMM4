@@ -131,6 +131,10 @@ constexpr uint32_t kMapResize = 0x4F5480;   // adventure_map_window::on_size(con
 struct Screen {
   int w = 0, h = 0;  // 0: the game's own sizes
   bool wide = false;
+  // The app sizes the screen to the display (RESOLUTION=wide): the Options dialog's
+  // 800 / 1024 / 1280 switch the layout, wide or not (a 4:3 screen, 1024x768 at the 1024
+  // layout, is not wide: its choice was shown disabled).
+  bool layouts = false;
 };
 
 // "wide": the layout's height at the host display's aspect.
@@ -181,6 +185,7 @@ Screen& MutableScreen() {
     if (!e) return r;
     if (!std::strcmp(e, "wide")) {
       WideSize(&r);
+      r.layouts = true;
     } else if (std::sscanf(e, "%dx%d", &r.w, &r.h) != 2) {
       r.w = r.h = 0;
     }
@@ -2017,7 +2022,7 @@ void f_007CA0D0(::recomp::Ctx& c) {
   std::vector<uint32_t> off = g_resolution_buttons;
 #if defined(H4_LAYOUT_CHOICE)
   // The apps: the three switch the layout (set_mode below).
-  if (TheScreen().wide && off.size() == 3) off.clear();
+  if (TheScreen().layouts && off.size() == 3) off.clear();
 #endif
 #if !defined(H4_DESKTOP_APP)
   if (g_fullscreen_box) off.push_back(g_fullscreen_box);  // ticked (read_setting), not to be changed
@@ -2105,9 +2110,10 @@ void f_0063B840(::recomp::Ctx& c) {
     c.eax = (c.eax & ~0xFFu) | 1;
     return;
   }
-  if (!s.wide || !(c.eax & 0xFF) || GStr(name) != "resolution") return;
-  // (the Options dialog, while it is made, its choice marked: the layout in use)
-  Wr32(out, g_options_dialog ? uint32_t(kLayoutW) : 1024);
+  if (!(s.wide || s.layouts) || !(c.eax & 0xFF) || GStr(name) != "resolution") return;
+  // (the Options dialog, while it is made, its choice marked: the layout in use; a screen of the
+  // layout's own size, 4:3, lays out in the layout too, whatever was saved)
+  Wr32(out, g_options_dialog || !s.wide ? uint32_t(kLayoutW) : 1024);
 }
 
 void f_008D3750(::recomp::Ctx& c) {
@@ -2135,7 +2141,7 @@ void f_008D3750(::recomp::Ctx& c) {
   // The Options dialog's 800x600 / 1024x768 / 1280x1024 (phones, tablets, the Switch; wide): the
   // layout switched, the adventure frame put back in the old one first (the game lays it out anew
   // for the new one).
-  if (const int w = int(Rd32(args)); (Rd32(args + 8) & 0xFF) && s.wide && w != kLayoutW &&
+  if (const int w = int(Rd32(args)); (Rd32(args + 8) & 0xFF) && s.layouts && w != kLayoutW &&
       (w == 800 || w == 1024 || w == 1280)) {
     if (g_widened) Unwiden(c, g_widened);
     SwitchLayout(int(Rd32(args)));
