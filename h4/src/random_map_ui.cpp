@@ -1,5 +1,6 @@
 // The random map generator in the scenario list (random_map_ui.h).
 #include "random_map_ui.h"
+#include "army_tap.h"
 
 #include <SDL3/SDL.h>
 #include <sys/stat.h>
@@ -360,6 +361,16 @@ bool OnInput(const SDL_Event& e) {
   bool taken = false;
   if (const auto menu = g_menu_input.load()) taken = menu(e);
   if (!taken) taken = OnInputLocked(e);
+  if (!taken && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                 e.type == SDL_EVENT_MOUSE_MOTION)) {
+    // (a press or release: where the last move left the pointer, in the frame)
+    int fx = -1, fy = -1;
+    if (e.type != SDL_EVENT_MOUSE_MOTION) {
+      std::lock_guard<std::mutex> l(g_mu);
+      fx = g_px, fy = g_py;
+    }
+    taken = ArmyTapInput(e, fx, fy);
+  }
   if (taken && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
                 e.type == SDL_EVENT_KEY_DOWN))
     WakeGame(e);
