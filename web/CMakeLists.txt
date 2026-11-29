@@ -80,7 +80,7 @@ add_executable(h4
   ${H4_SRC}/install/installer.cpp ${H4_SRC}/install/gog.cpp ${H4_SRC}/install/inno.cpp
   ${H4_SRC}/install/manifest.cpp ${H4_SRC}/install/json.cpp ${H4_SRC}/install/hash.cpp
   ${H4_SRC}/language.cpp ${H4_SRC}/intro.cpp ${H4_SRC}/window_mode.cpp ${H4_SRC}/pad_config.cpp
-  ${H4_SRC}/menu_button_drawn.cpp ${H4_SRC}/app_ui/text.cpp ${H4_SRC}/app_ui/ui.cpp ${H4_SRC}/random_map_ui.cpp ${H4_SRC}/filter_notice.cpp ${H4_SRC}/renderer.cpp ${H4_SRC}/ui_text.cpp ${H4_RANDOM_MAP}
+  ${H4_SRC}/menu_button_drawn.cpp ${H4_SRC}/app_ui/text.cpp ${H4_SRC}/app_ui/ui.cpp ${H4_SRC}/random_map_ui.cpp ${H4_SRC}/army_tap.cpp ${H4_SRC}/filter_notice.cpp ${H4_SRC}/renderer.cpp ${H4_SRC}/ui_text.cpp ${H4_RANDOM_MAP}
   src/web_main.cpp src/web_platform.cpp src/dynamic_host.cpp
   ${H4_GAME_CODE})
 set_target_properties(h4 PROPERTIES OUTPUT_NAME heroes4 SUFFIX ".js")
