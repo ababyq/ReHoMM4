@@ -25,6 +25,8 @@ X="$ROOT/third_party/x86recomp"
 HOST_DEPS="$X/out/build/release/_deps"
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+bash "$ROOT/tools/prepare-x86recomp.sh"
+
 # h4/generated lifted again when what it is made from changed (tools/lift.sh).
 bash "$ROOT/tools/lift.sh" || die "lifting heroes4.exe failed (tools/lift.sh)"
 [[ -d "$HOST_DEPS/softfloat-src" ]] || die "no host build of x86recomp: run tools/build.sh first"

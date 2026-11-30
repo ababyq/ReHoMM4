@@ -561,7 +561,25 @@ void KeepStartArgs(int argc, char** argv);
 }
 #endif
 
+#ifdef H4_DIRECTPLAY
+namespace recomp::hle {
+void EnableDirectPlay();
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef H4_DIRECTPLAY
+  const char* directplay_env = std::getenv("H4_DIRECTPLAY");
+  bool directplay = !directplay_env || std::strcmp(directplay_env, "0") != 0;
+  for (int i = 1; i < argc && std::strcmp(argv[i], "--") != 0; ++i) {
+    if (std::strcmp(argv[i], "--directplay") != 0) continue;
+    directplay = true;
+    for (int j = i; j < argc; ++j) argv[j] = argv[j + 1];
+    --argc;
+    --i;
+  }
+  if (directplay) recomp::hle::EnableDirectPlay();
+#endif
 #if defined(H4_DESKTOP_APP) && !defined(H4_WINDOWS_APP)
   h4::KeepStartArgs(argc, argv);  // for RestartApp (menu_button.h)
 #endif

@@ -80,6 +80,9 @@ def main():
         covered.update(used)
         body = '\n\n'.join(([extra] if extra else []) + [read(f) for f in files])
         parts.append(f'== {name}\n\n{body}')
+    if os.path.exists(os.path.join(app, 'Contents', 'Resources', 'build', 'lib', 'dpnet.o')):
+        parts.append('== GameRecomp (DirectPlay 8) - MIT\n\n' +
+                     read(os.path.join(ROOT, 'licenses', 'game-recomp-MIT.txt')))
     # inline notice blocks of our patches (AMD FidelityFX FSR1 in the x86recomp patch -> librecomp_gfx)
     for p in sorted(glob.glob(os.path.join(ROOT, 'patches', '*.patch'))):
         cur = []

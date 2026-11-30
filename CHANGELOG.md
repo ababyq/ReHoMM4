@@ -2,6 +2,13 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.5.5
+
+- **Multiplayer on macOS and Android.** Host a game over TCP/IP and join from another ReHoMM4 build on the same network using **Multiplayer → Join Game → TCP/IP Direct** and the host's IP address. Starting a match and passing the first turn were tested between Android and an Apple Silicon Mac.
+- **Army slots on touch screens.** Tap a creature, then an empty slot, to move the stack.
+- **4:3 displays.** The resolution choices in Options are available on 4:3 screens.
+- **Installer.** The layout fits landscape phones more comfortably.
+
 ## 0.5.3
 
 The browser version on iPhone and iPad, easier right clicks on touch screens, and fixes for Switch 2 and Android.

@@ -7,6 +7,11 @@ URL=https://github.com/JTM-rootstorm/x86recomp.git
 REVISION=1c90fe3a5dad37d0cca551fc9c8ab66a106ede1e
 
 if [[ -f "$X/src/runtime/dispatch.cpp" ]]; then
+  # Existing staging trees predate this hook. Preserve other local runtime edits.
+  patch="$ROOT/patches/x86recomp-zzzzzzzzzzzzz-guest-message-pump.patch"
+  if ! git -C "$X" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$X" apply "$patch"
+  fi
   exit 0
 fi
 git clone -q "$URL" "$X"

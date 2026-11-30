@@ -34,6 +34,14 @@ If you enjoy it, you can support the author (also the ☕ button in the game's m
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/hazzard)
 
+## Multiplayer on macOS and Android
+
+On the host, choose **Multiplayer → Host Game → Direct TCP/IP** and pick a map with at least two
+human slots. On the other device, choose **Multiplayer → Join Game → TCP/IP Direct** and enter the
+host's IP address. Once both players have claimed a slot and checked Ready, the host can start the
+game. Use ReHoMM4 0.5.5 or later on both devices and connect them to the same local network. This
+was tested with an Apple Silicon Mac and an Android phone in a lobby without a password.
+
 ## Random maps
 
 New Game → **Scenario** → **Random map** (the button under the list of scenarios) opens the

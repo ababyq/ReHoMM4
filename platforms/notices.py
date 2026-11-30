@@ -151,6 +151,9 @@ def main():
         body = '\n\n'.join(([extra] if extra else []) +
                            [open(f, encoding='utf-8', errors='replace').read().strip() for f in files])
         parts.append(f'== {name}\n\n{body}')
+    if target in ('macos', 'android'):
+        with open(os.path.join(LIC, 'game-recomp-MIT.txt'), encoding='utf-8') as notice:
+            parts.append('== GameRecomp (DirectPlay 8) - MIT\n\n' + notice.read().strip())
     # Inline notices of our patches (AMD FidelityFX FSR1 in the x86recomp patch -> librecomp_gfx).
     for p in sorted(glob.glob(os.path.join(ROOT, 'patches', '*.patch'))):
         cur = []
