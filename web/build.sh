@@ -155,6 +155,7 @@ bash "$ROOT/assets/icon/icon.sh" linux "$D/icon.png" >/dev/null 2>&1 || true
 bash "$ROOT/assets/icon/icon.sh" web "$D" >/dev/null 2>&1 || true  # the web app's (manifest.webmanifest)
 [[ -d "$WEB_CACHE/wings" ]] && cp -R "$WEB_CACHE/wings" "$D/wings"
 cp "$ROOT/LICENSE" "$D/LICENSE.txt"
+cp "$ROOT/licenses/game-recomp-MIT.txt" "$D/LICENSE-GameRecomp.txt"
 cp "$PREFIX/COPYING.ffmpeg.LGPLv2.1" "$D/"
 # The translations on the site (web_platform.cpp's HttpGet takes GitHub release files from here:
 # GitHub's downloads do not allow other sites' pages): the latest release's list and packs,

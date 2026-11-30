@@ -203,6 +203,8 @@ void LoadTemplates(const std::string& list_folder) {
   g_panel.SetTemplates(std::move(list));
 }
 
+std::atomic<bool> g_redraw_requested{false};
+
 void WakeIdleGame();  // (below)
 
 void Load() {
@@ -338,6 +340,7 @@ void WakeGame(const SDL_Event& e) {
 // scenario list just opened): the game, idle and waiting for input (the phones), would show it
 // only after a touch. A pointer move where the pointer is has it draw a frame. Any thread.
 void WakeIdleGame() {
+  g_redraw_requested = true;
   SDL_Window* w = SDL_GetMouseFocus();
   if (!w) w = SDL_GetKeyboardFocus();
   if (!w) return;
@@ -360,7 +363,10 @@ bool OnInput(const SDL_Event& e) {
   }
   bool taken = false;
   if (const auto menu = g_menu_input.load()) taken = menu(e);
-  if (!taken) taken = OnInputLocked(e);
+  if (!taken) {
+    taken = OnInputLocked(e);
+    if (taken) g_redraw_requested = true;
+  }
   if (!taken && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
                  e.type == SDL_EVENT_MOUSE_MOTION)) {
     // (a press or release: where the last move left the pointer, in the frame)
@@ -581,6 +587,8 @@ bool RemoveSelected(const std::string& folder) {
 }
 
 }  // namespace
+
+bool TakeRandomMapRedraw() { return g_redraw_requested.exchange(false); }
 
 bool RandomMapTyping() {
   std::lock_guard<std::mutex> lock(g_mu);

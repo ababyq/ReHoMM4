@@ -14,8 +14,6 @@
  * DPN_MSGID_INDICATE_CONNECT.
  */
 // Adapted from game-recomp, hle/dplay/dpnet.c.
-#include <arpa/inet.h>
-
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,7 +21,6 @@
 #include "runtime/hle/com.h"
 #include "runtime/hle/hle.h"
 #include "runtime/hle/kernel32_state.h"
-#include "runtime/hle/user32_window.h"
 #include "runtime/log.h"
 
 extern "C" {
@@ -1316,10 +1313,9 @@ static uint64_t p_GetLocalHostAddresses(Ctx& c)
     if (!arr || cap < 1) {
         return DPNERR_BUFFERTOOSMALL;
     }
-    const in_addr address{net_local_ipv4()};
-    char ip[INET_ADDRSTRLEN];
-    const char* name = inet_ntop(AF_INET, &address, ip, sizeof ip);
-    Wr32(arr, addr_for(name ? name : "127.0.0.1", 0));
+    char ip[16];
+    net_local_ip(ip, sizeof ip);
+    Wr32(arr, addr_for(ip, 0));
     return DPN_OK;
 }
 
@@ -1504,8 +1500,8 @@ uint64_t GetLocalHostByName(Ctx& c)
     Wr32(list, address);
     Wr32(hostent, host_name);
     Wr32(hostent + 4, list + 4);
-    Wr16(hostent + 8, AF_INET);
-    Wr16(hostent + 10, sizeof(in_addr));
+    Wr16(hostent + 8, 2);  // Guest AF_INET
+    Wr16(hostent + 10, sizeof(uint32_t));
     Wr32(hostent + 12, list);
     return hostent;
 }
@@ -1587,7 +1583,8 @@ void EnableDirectPlay()
         {ACOM, "IDirectPlay8Address::BuildFromDPADDRESS", 3, a_BuildFromDPADDRESS},
     };
 
-    SetGuestMessagePumpHook(pump);
 }
+
+void PumpDirectPlay(Ctx& c) { pump(c); }
 
 }  // namespace recomp::hle

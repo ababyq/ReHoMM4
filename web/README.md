@@ -19,6 +19,37 @@ python3 web/serve.py # http://localhost:8080
 `build.sh` runs `deps.sh` itself when the libraries are missing. Run the scripts with bash (they
 are not meant to be sourced from zsh).
 
+## Browser multiplayer
+
+Browser clients play together through a private relay. Start it on a machine the players can
+reach. Install its dependencies in a virtual environment from the repository root.
+
+```sh
+python3 -m venv .venv-relay
+.venv-relay/bin/pip install -r web/relay/requirements.txt
+.venv-relay/bin/python web/relay/server.py
+```
+
+For a local test, serve the game page with `python3 web/serve.py` and start the relay with
+`--origin http://localhost:8080`. The relay prints a private room path. Open the game page
+on both clients with `#relay=ws://127.0.0.1:8765/ROOM` appended to its address.
+
+For players on different devices, run the relay with a TLS certificate for your server's
+hostname. Use `--bind 0.0.0.0 --cert /path/to/fullchain.pem --key /path/to/private-key.pem`
+and allow connections to the relay port. The default allowed page origin is
+`https://evilhazzard.github.io`. Pass `--origin` if you serve the site from a different address.
+
+Append `#relay=wss://relay.example.org:8765/ROOM` to the game page's address, with the hostname
+and private room path from your relay. Share the full link with the players in your room.
+The relay creates a new random room path at each start. Set `H4_RELAY_TOKEN` to a securely
+generated token if you need the path to survive a restart.
+
+One browser player hosts via **Multiplayer → Host Game → Direct TCP/IP**. The others choose
+**Multiplayer → Join Game → LAN** and select the lobby, or enter the host's displayed virtual IP
+using **TCP/IP Direct**. The relay connects browser clients. Native clients use the local network
+directly.
+
+
 ## Play
 
 Open the page, press **Start**. The first time the game's installer screen opens (the apps' own,

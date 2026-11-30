@@ -1,13 +1,36 @@
 /* SPDX-License-Identifier: MIT */
 /* Adapted from game-recomp, hle/dplay. */
 /* TCP transport and UDP discovery for the DirectPlay 8 adapter. */
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "net.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#define CLOSESOCK closesocket
+#define SEND_FLAGS 0
+#define SOCKET_ERROR_CODE WSAGetLastError()
+#define INTERRUPTED WSAEINTR
+#define IN_PROGRESS WSAEWOULDBLOCK
+#define TIMED_OUT WSAETIMEDOUT
+#define SET_SOCKET_ERROR WSASetLastError
+#define WOULDBLOCK() (SOCKET_ERROR_CODE == WSAEWOULDBLOCK)
+typedef WSAPOLLFD socket_poll_fd;
+#define SOCKET_POLL WSAPoll
+
+static void NONBLOCK(SOCKET fd)
+{
+    u_long nonblocking = 1;
+    ioctlsocket(fd, FIONBIO, &nonblocking);
+}
+#else
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -23,6 +46,23 @@ typedef int SOCKET;
 #define CLOSESOCK close
 #define NONBLOCK(s) fcntl((s), F_SETFL, fcntl((s), F_GETFL, 0) | O_NONBLOCK)
 #define WOULDBLOCK() (errno == EAGAIN || errno == EWOULDBLOCK)
+#define SEND_FLAGS MSG_NOSIGNAL
+#define SOCKET_ERROR_CODE errno
+#define INTERRUPTED EINTR
+#define IN_PROGRESS EINPROGRESS
+#define TIMED_OUT ETIMEDOUT
+#define SET_SOCKET_ERROR(code) (errno = (code))
+typedef struct pollfd socket_poll_fd;
+#define SOCKET_POLL poll
+#endif
+
+#ifdef __EMSCRIPTEN__
+#include "relay_socket.h"
+#undef NONBLOCK
+#define NONBLOCK(s) ((void)(s))
+#undef CLOSESOCK
+#define CLOSESOCK(fd) h4_relay_call(RELAY_CLOSE, fd, NULL, 0, NULL)
+#endif
 
 #define rc_log(...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))
 
@@ -78,15 +118,23 @@ void net_set_events(const net_events *e) { ev = *e; }
 
 uint64_t net_ms(void)
 {
+#ifdef _WIN32
+    return GetTickCount64();
+#else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+#endif
 }
 
 void net_sleep(uint32_t ms)
 {
+#ifdef _WIN32
+    Sleep(ms);
+#else
     struct timespec t = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
     nanosleep(&t, NULL);
+#endif
 }
 
 static void init(void)
@@ -94,6 +142,10 @@ static void init(void)
     if (n.ready) {
         return;
     }
+#ifdef _WIN32
+    WSADATA data;
+    WSAStartup(MAKEWORD(2, 2), &data);
+#endif
     n.udp = n.listener = INVALID_SOCKET;
     n.ready = true;
 }
@@ -103,6 +155,11 @@ static void init(void)
  * network. */
 uint32_t net_local_ipv4(void)
 {
+#ifdef __EMSCRIPTEN__
+    uint32_t address;
+    h4_relay_call(RELAY_LOCAL_IP, 0, &address, sizeof address, NULL);
+    return address;
+#else
     init();
     uint32_t ip = htonl(0x7f000001u);
     SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -121,7 +178,15 @@ uint32_t net_local_ipv4(void)
     }
     CLOSESOCK(s);
     return ip;
+#endif
 }
+
+void net_local_ip(char *out, int cap)
+{
+    struct in_addr address = {.s_addr = net_local_ipv4()};
+    if (!inet_ntop(AF_INET, &address, out, (socklen_t)cap)) snprintf(out, cap, "127.0.0.1");
+}
+
 
 /* ---- players ---- */
 
@@ -230,8 +295,8 @@ static uint32_t unpack_player(const uint8_t *in, uint32_t len, net_player *p)
 static void flush_output(conn *k)
 {
     while (k->out_offset < k->out_len) {
-        ssize_t sent = send(k->s, k->out + k->out_offset, k->out_len - k->out_offset, MSG_NOSIGNAL);
-        if (sent < 0 && errno == EINTR) continue;
+        int sent = (int)send(k->s, (const char *)k->out + k->out_offset, (int)(k->out_len - k->out_offset), SEND_FLAGS);
+        if (sent < 0 && SOCKET_ERROR_CODE == INTERRUPTED) continue;
         if (sent < 0 && WOULDBLOCK()) return;
         if (sent <= 0) {
             k->failed = true;
@@ -337,14 +402,30 @@ static void gone(net_player *p)
     free_player(p);
 }
 
+static bool owns_player(int connection, const net_player *player)
+{
+    return player && !player->local && player->conn == connection;
+}
+
+static bool connection_has_player(int connection)
+{
+    for (int i = 0; i < NET_PLAYERS; ++i) {
+        if (n.players[i].used && owns_player(connection, &n.players[i])) return true;
+    }
+    return false;
+}
+
 static void handle_frame(int ci, uint8_t type, const uint8_t *p, uint32_t len)
 {
     net_player r;
     uint32_t id;
     switch (type) {
     case F_CREATE_REQ: /* host: a client's new player */
-        if (n.host && unpack_player(p, len, &r)) {
+        if (n.host && !connection_has_player(ci) &&
+            (!n.session.max_players || (uint32_t)net_player_count() < n.session.max_players) &&
+            unpack_player(p, len, &r)) {
             r.id = n.next_id++;
+            r.flags = 0;
             net_player *np = add_player(&r, false, ci);
             if (np) {
                 send_frame(&n.conns[ci], F_PLAYER_ID, &np->id, 4);
@@ -359,13 +440,14 @@ static void handle_frame(int ci, uint8_t type, const uint8_t *p, uint32_t len)
         if (n.host && len >= 4) {
             memcpy(&id, p, 4);
             net_player *q = net_player_by_id(id);
-            if (q) {
+            if (owns_player(ci, q)) {
                 broadcast(F_PLAYER_GONE, &id, 4, ci);
                 gone(q);
             }
         }
         break;
     case F_WELCOME: /* client: the session's players */
+        if (n.host || n.welcomed) break;
         for (uint32_t o = 0, k; o < len && (k = unpack_player(p + o, len - o, &r)) != 0; o += k) {
             if (!net_player_by_id(r.id)) {
                 net_player *np = add_player(&r, false, 0);
@@ -377,12 +459,12 @@ static void handle_frame(int ci, uint8_t type, const uint8_t *p, uint32_t len)
         n.welcomed = true;
         break;
     case F_PLAYER_ID:
-        if (len >= 4) {
+        if (!n.host && n.awaiting_id && len >= 4) {
             memcpy(&n.pending_id, p, 4);
         }
         break;
     case F_PLAYER_NEW:
-        if (unpack_player(p, len, &r) && !net_player_by_id(r.id)) {
+        if (!n.host && unpack_player(p, len, &r) && !net_player_by_id(r.id)) {
             net_player *np = add_player(&r, false, 0);
             if (np && ev.player_new) {
                 ev.player_new(np, false);
@@ -392,7 +474,7 @@ static void handle_frame(int ci, uint8_t type, const uint8_t *p, uint32_t len)
     case F_PLAYER_SET: /* new names and data: keep them, pass them on (host), tell the game */
         if (unpack_player(p, len, &r)) {
             net_player *q = net_player_by_id(r.id);
-            if (q && !q->local) {
+            if (q && !q->local && (!n.host || owns_player(ci, q))) {
                 memcpy(q->short_name, r.short_name, NET_NAME);
                 memcpy(q->long_name, r.long_name, NET_NAME);
                 set_data(q, r.data, r.data_size);
@@ -406,7 +488,7 @@ static void handle_frame(int ci, uint8_t type, const uint8_t *p, uint32_t len)
         }
         break;
     case F_PLAYER_GONE:
-        if (len >= 4) {
+        if (!n.host && len >= 4) {
             memcpy(&id, p, 4);
             net_player *q = net_player_by_id(id);
             if (q) {
@@ -428,7 +510,7 @@ static void handle_frame(int ci, uint8_t type, const uint8_t *p, uint32_t len)
             uint32_t from, to;
             memcpy(&from, p, 4);
             memcpy(&to, p + 4, 4);
-            route(from, to, p + 8, len - 8, ci);
+            if (!n.host || owns_player(ci, net_player_by_id(from))) route(from, to, p + 8, len - 8, ci);
         }
         break;
     default:
@@ -598,7 +680,7 @@ void net_poll(void)
         take_frames(ci); /* left from the last poll */
         while (k->s != INVALID_SOCKET && !held()) {
             int got = (int)recv(k->s, (char *)buf, sizeof buf, 0);
-            if (got < 0 && errno == EINTR) continue;
+            if (got < 0 && SOCKET_ERROR_CODE == INTERRUPTED) continue;
             if (got == 0 || (got < 0 && !WOULDBLOCK())) {
                 drop_conn(ci);
                 break;
@@ -765,24 +847,31 @@ static bool connect_to_host(SOCKET socket_fd, const struct sockaddr_in *address)
 {
     NONBLOCK(socket_fd);
     if (connect(socket_fd, (const struct sockaddr *)address, sizeof *address) == 0) return true;
-    if (errno != EINPROGRESS && errno != EINTR) return false;
+    if (SOCKET_ERROR_CODE != IN_PROGRESS && SOCKET_ERROR_CODE != INTERRUPTED) return false;
 
-    struct pollfd socket_poll = {.fd = socket_fd, .events = POLLOUT};
+#ifdef __EMSCRIPTEN__
+    for (uint64_t until = net_ms() + 3000; net_ms() < until; net_sleep(5)) {
+        if (relay_wait_connected(socket_fd) == 0) return true;
+        if (!WOULDBLOCK()) return false;
+    }
+#else
+    socket_poll_fd socket_poll = {.fd = socket_fd, .events = POLLOUT};
     uint64_t deadline = net_ms() + 3000;
     for (uint64_t now = net_ms(); now < deadline; now = net_ms()) {
-        int ready = poll(&socket_poll, 1, (int)(deadline - now));
-        if (ready < 0 && errno == EINTR) continue;
+        int ready = SOCKET_POLL(&socket_poll, 1, (int)(deadline - now));
+        if (ready < 0 && SOCKET_ERROR_CODE == INTERRUPTED) continue;
         if (ready < 0) return false;
         if (!ready) break;
 
         int error = 0;
         socklen_t size = sizeof error;
-        if (getsockopt(socket_fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0) return false;
+        if (getsockopt(socket_fd, SOL_SOCKET, SO_ERROR, (char *)&error, &size) != 0) return false;
         if (!error) return true;
-        errno = error;
+        SET_SOCKET_ERROR(error);
         return false;
     }
-    errno = ETIMEDOUT;
+#endif
+    SET_SOCKET_ERROR(TIMED_OUT);
     return false;
 }
 
@@ -800,7 +889,7 @@ bool net_join(const uint8_t instance[16])
         net_close();
         SOCKET sk = socket(AF_INET, SOCK_STREAM, 0);
         if (!connect_to_host(sk, &addr)) {
-            rc_log("[dplay] TCP connect failed: %s", strerror(errno));
+            rc_log("[dplay] TCP connect failed (socket error %d)", SOCKET_ERROR_CODE);
             CLOSESOCK(sk);
             return false;
         }

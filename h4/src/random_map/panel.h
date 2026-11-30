@@ -128,6 +128,7 @@ class Panel {
   bool rolled_ = true;
   bool templates_open_ = false;  // the template's list, open over the panel
 
+  void ResetSetup(uint32_t seed);
   void Redraw();
   void DrawCard(std::vector<uint32_t>& px, int x0, int x1);
   void Step(int id, int dir);

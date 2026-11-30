@@ -25,6 +25,9 @@ struct Image;
 bool RandomMapPass(bool shown, int l, int t, int r, int b, const std::string& folder,
                    const std::string& selected, std::string* open = nullptr);
 
+// Whether the generator needs to update a frame while the guest is idle.
+bool TakeRandomMapRedraw();
+
 // Whether a guest folder is the generated maps' (…\RandomMaps\): its list newest first.
 bool IsRandomMapsFolder(const std::string& folder);
 

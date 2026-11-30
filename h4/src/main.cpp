@@ -561,9 +561,16 @@ void KeepStartArgs(int argc, char** argv);
 }
 #endif
 
+#include "runtime/hle/user32_window.h"
+
+namespace recomp::gen {
+void RefreshRandomMapOverlay(Ctx&);
+}
+
 #ifdef H4_DIRECTPLAY
 namespace recomp::hle {
 void EnableDirectPlay();
+void PumpDirectPlay(Ctx&);
 }
 #endif
 
@@ -580,6 +587,12 @@ int main(int argc, char** argv) {
   }
   if (directplay) recomp::hle::EnableDirectPlay();
 #endif
+  recomp::SetGuestMessagePumpHook([](recomp::Ctx& c) {
+#ifdef H4_DIRECTPLAY
+    recomp::hle::PumpDirectPlay(c);
+#endif
+    recomp::gen::RefreshRandomMapOverlay(c);
+  });
 #if defined(H4_DESKTOP_APP) && !defined(H4_WINDOWS_APP)
   h4::KeepStartArgs(argc, argv);  // for RestartApp (menu_button.h)
 #endif
@@ -593,6 +606,8 @@ int main(int argc, char** argv) {
   // The Java side (HttpGet, the file picker, ...): looked up here, on SDL's main thread, which
   // can see the app's classes; the installer did it only when it ran, so with the game already
   // installed the settings' network calls (What's new, the update check) had none.
+  h4::install::PlatformInit();
+#elif defined(H4_SWITCH_APP)
   h4::install::PlatformInit();
 #endif
 #if defined(H4_MOBILE)

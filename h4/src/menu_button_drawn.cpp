@@ -1158,7 +1158,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     given = now;
     wake = true;
   }
-  recomp::gfx::SetPresentBadgePos(fx, fy, pic != nullptr);
+  if (pic || g_shown_pic) recomp::gfx::SetPresentBadgePos(fx, fy, pic != nullptr);
   g_shown_pic = pic;
   if (wake) {  // shown now: the menu, idle, draws nothing new
     l.unlock();  // (showing may wait for the main thread, which may be waiting in OnInput for g_mu)

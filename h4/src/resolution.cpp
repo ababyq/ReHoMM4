@@ -1392,29 +1392,37 @@ void NewestFirst(::recomp::Ctx& c, uint32_t dialog) {
   c.esp = esp;
 }
 
+void UpdateMenuOverlays(::recomp::Ctx& c) {
+  const uint32_t dialog = NewMapDialog();
+  const bool menu = MainMenuAlone() && !dialog;
+  if (menu && h4::SkipIntroMoviesNow()) h4::SkipIntroMovies(false);
+
+  // The menu and generator share the presentation badge. Release the menu
+  // badge before opening the scenario list, including when the multiplayer
+  // list is a child of the main menu.
+  const Rect lay = Layout();
+  const int menu_x = Wide() ? lay.l + kLayoutW - 14 : int(Rd32(kScreenW)) - 14;
+  const int menu_y = Wide() ? lay.t + 14 : 14;
+  const int menu_left = Wide() ? lay.l + 14 : 14;
+  if (!menu) h4::ShowLanguageButton(false, menu_x, menu_y, menu_left);
+
+  const Rect r = dialog ? RectOf(dialog) : Rect{0, 0, 0, 0};
+  std::string open;
+  if (h4::RandomMapPass(dialog != 0, r.l, r.t, r.r, r.b, dialog ? MapFolder(dialog) : std::string(),
+                        dialog ? SelectedMap(dialog) : std::string(), &open) &&
+      dialog) {
+    if (!open.empty() && open != MapFolder(dialog)) SetMapFolder(c, dialog, open);
+    ReadMapFolder(c, dialog);
+  }
+  if (dialog && h4::IsRandomMapsFolder(MapFolder(dialog))) NewestFirst(c, dialog);
+  if (menu) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left);
+}
+
 void KeepWide(::recomp::Ctx& c) {
-  // The settings button (⚙︎) in the menu's top right corner, next to the wings; the ☁️ one (when the
-  // settings show it) and "ReHoMM4 <version>" left of it.
-  {
-    const Rect lay = Layout();
-    const bool menu = MainMenuAlone();
-    if (menu && h4::SkipIntroMoviesNow()) h4::SkipIntroMovies(false);  // the intro is over
   h4::TestWindowMode();
-    h4::ShowLanguageButton(menu, Wide() ? lay.l + kLayoutW - 14 : int(Rd32(kScreenW)) - 14,
-                           Wide() ? lay.t + 14 : 14, Wide() ? lay.l + 14 : 14);
-  }
-  {
-    const uint32_t dialog = NewMapDialog();
-    const Rect r = dialog ? RectOf(dialog) : Rect{0, 0, 0, 0};
-    std::string open;
-    if (h4::RandomMapPass(dialog != 0, r.l, r.t, r.r, r.b, dialog ? MapFolder(dialog) : std::string(),
-                          dialog ? SelectedMap(dialog) : std::string(), &open) &&
-        dialog) {
-      if (!open.empty() && open != MapFolder(dialog)) SetMapFolder(c, dialog, open);
-      ReadMapFolder(c, dialog);
-    }
-    if (dialog && h4::IsRandomMapsFolder(MapFolder(dialog))) NewestFirst(c, dialog);
-  }
+  h4::TakeRandomMapRedraw();
+  UpdateMenuOverlays(c);
+
   // A constructor presenting (a loading screen) while the top window is
   // narrowed for it: leave it so until it returns.
   if (g_narrowed) return;
@@ -1429,6 +1437,15 @@ void KeepWide(::recomp::Ctx& c) {
 }
 
 }  // namespace
+
+// A tap handled by the generator never reaches the game's drawing code. Update
+// the overlay from the message loop and present the existing frame immediately.
+void RefreshRandomMapOverlay(::recomp::Ctx& c) {
+  if (!h4::TakeRandomMapRedraw()) return;
+  UpdateMenuOverlays(c);
+  KeepScreenKeyboard();
+  ::recomp::hle::PresentAgain();
+}
 
 void PaintDirty(::recomp::Ctx& c);
 

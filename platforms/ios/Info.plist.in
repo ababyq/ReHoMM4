@@ -23,6 +23,8 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<!-- The game folder is copied into Documents with the Files app or Finder. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>ReHoMM4 uses the local network to find and join multiplayer games.</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

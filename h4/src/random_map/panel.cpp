@@ -107,18 +107,27 @@ std::string Panel::Reason(const std::string& e) const {
 void Panel::Init(const Font* font, std::string_view language, uint32_t seed) {
   font_ = font;
   locale_.Set(language);
-  setup_ = {};
-  setup_.seed = seed;
-  rolled_ = true;
-  seed_typed_ = seed_focus_ = false;
-  size_index_ = 0;
-  setup_.size = kMapSizes[0];
-  setup_.players.assign(2, {});
-  setup_.players[1].human = false;
+  ResetSetup(seed);
   mode_ = Mode::kEdit;
   message_.clear();
   dirty_ = true;
   button_.clear();
+}
+
+void Panel::ResetSetup(uint32_t seed) {
+  setup_ = {};
+  size_index_ = 0;
+  card_player_ = 0;
+  setup_.size = kMapSizes[0];
+  setup_.random_size = true;
+  setup_.random_computers = true;
+  setup_.random_underground = true;
+  setup_.water = 3;
+  setup_.monsters = 3;
+  setup_.players.push_back({});
+  FitRandomRows();
+  templates_open_ = seed_focus_ = false;
+  SetSeed(seed);
 }
 
 void Panel::SetCatalog(const Catalog* catalog) {
@@ -615,7 +624,7 @@ void Panel::EditMap(const MapSetup& setup, const std::string& title) {
 void Panel::NewMap(uint32_t seed) {
   if (editing_.empty()) return;
   editing_.clear();
-  SetSeed(seed);
+  ResetSetup(seed);
   mode_ = Mode::kEdit;
   message_.clear();
 }
@@ -764,9 +773,7 @@ void Panel::Redraw() {
   text(lx, y + 4, Text("Obelisks"), kInk);
   choices(vx, vx + 2 * (vr - vx) / 5, y, words({"No", "Yes"}), setup_.obelisks, 6);  // (as the sizes' cells)
   text(mid, y + 4, Text("Treasures"), kInk);
-  std::vector<std::string> counts = words({"No"});
-  for (const char* d : {"1", "2", "3", "4"}) counts.push_back(d);
-  choices(right, vr, y, counts, setup_.treasures, 7);
+  choices(right, vr, y, {"0", "1", "2", "3", "4"}, setup_.treasures, 7);
   y += row_h;
   text(lx, y + 4, Text("Seed"), kInk);
   // An edited map keeps its seed (its file and title are named by it).

@@ -63,8 +63,12 @@ size_t Append(char* p, size_t size, size_t n, void* out) {
 }  // namespace
 
 void PlatformInit() {
-  socketInitializeDefault();
-  curl_global_init(CURL_GLOBAL_DEFAULT);
+  static const bool initialized = [] {
+    socketInitializeDefault();
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    return true;
+  }();
+  (void)initialized;
 }
 
 bool CanSignInToGog() { return false; }

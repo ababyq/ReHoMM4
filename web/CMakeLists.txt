@@ -81,6 +81,7 @@ add_executable(h4
   ${H4_SRC}/install/manifest.cpp ${H4_SRC}/install/json.cpp ${H4_SRC}/install/hash.cpp
   ${H4_SRC}/language.cpp ${H4_SRC}/intro.cpp ${H4_SRC}/window_mode.cpp ${H4_SRC}/pad_config.cpp
   ${H4_SRC}/menu_button_drawn.cpp ${H4_SRC}/app_ui/text.cpp ${H4_SRC}/app_ui/ui.cpp ${H4_SRC}/random_map_ui.cpp ${H4_SRC}/army_tap.cpp ${H4_SRC}/filter_notice.cpp ${H4_SRC}/renderer.cpp ${H4_SRC}/ui_text.cpp ${H4_RANDOM_MAP}
+  ${H4_SRC}/directplay/dpnet.cpp ${H4_SRC}/directplay/net.c
   src/web_main.cpp src/web_platform.cpp src/dynamic_host.cpp
   ${H4_GAME_CODE})
 set_target_properties(h4 PROPERTIES OUTPUT_NAME heroes4 SUFFIX ".js")
@@ -90,7 +91,7 @@ h4_ui_text(h4)
 include(${H4_ROOT}/h4/cmake/ui_fonts.cmake)  # the settings' own fonts (h4/src/app_ui/text.h)
 h4_ui_fonts(h4)
 target_compile_definitions(h4 PRIVATE H4_DESKTOP_APP=1 H4_LINUX_APP=1 H4_WEB_APP=1
-  RECOMP_HLE_PRIORITY=1 H4_VERSION_STRING="${H4_VERSION}")
+  H4_DIRECTPLAY=1 RECOMP_HLE_PRIORITY=1 H4_VERSION_STRING="${H4_VERSION}")
 if(H4_WEB_DYNAMIC)
   target_compile_definitions(h4 PRIVATE H4_WEB_DYNAMIC=1)
 endif()
@@ -109,6 +110,8 @@ endif()
 
 recomp_link_hle(h4 recomp_runtime recomp_mss32 recomp_dsound recomp_bink recomp_d3d7)
 target_link_libraries(h4 PRIVATE ${H4_INNOEXTRACT} ${H4_LZMA})
+target_link_options(h4 PRIVATE "SHELL:--js-library ${CMAKE_CURRENT_SOURCE_DIR}/src/relay_socket.js")
+set_property(TARGET h4 APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/relay_socket.js")
 
 # What the module is (web/README.md, "How it works"):
 # - pthreads, with main() on a worker (PROXY_TO_PTHREAD): the game's message loop blocks like

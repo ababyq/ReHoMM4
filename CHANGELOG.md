@@ -4,7 +4,9 @@ Each release's notes on GitHub are its section here (tools/release/make_release.
 
 ## 0.5.5
 
-- **Multiplayer on macOS and Android.** Host a game over TCP/IP and join from another ReHoMM4 build on the same network using **Multiplayer → Join Game → TCP/IP Direct** and the host's IP address. Starting a match and passing the first turn were tested between Android and an Apple Silicon Mac.
+- **Local multiplayer in the native apps.** Host a game over TCP/IP and join from another ReHoMM4 build on the same network using **Multiplayer → Join Game → TCP/IP Direct** and the host's IP address. Starting a match and passing the first turn were tested between Android and an Apple Silicon Mac.
+- **Browser multiplayer.** Browser players can host and join games through a [self-hosted WebSocket relay](https://github.com/evilHazzarD/ReHoMM4/blob/v0.5.5/web/README.md#browser-multiplayer).
+- **Random maps.** The generator responds to the first tap on touch screens. New maps start with random size, player count, underground, water and monsters. The treasure count begins at 0. The Random map button stays with the scenario list, and Settings and Ko-fi return when you close it.
 - **Army slots on touch screens.** Tap a creature, then an empty slot, to move the stack.
 - **4:3 displays.** The resolution choices in Options are available on 4:3 screens.
 - **Installer.** The layout fits landscape phones more comfortably.
