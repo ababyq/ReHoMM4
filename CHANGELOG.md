@@ -2,6 +2,16 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.5.6
+
+Fixes for the Switch and Switch 2 apps.
+
+- **Switch 2: startup abort.** The game stopped at the start with "FPCR is not the default". The check read the floating-point flags together with the control register, so a normal console failed it. It now reads the control register itself, and a real mismatch prints its value. Not yet confirmed on a Switch 2.
+- **Switch: settings.** Opening the settings panel took the Astris emulator down: the check for a new version used the network. The Switch app no longer makes that request, and its settings have no "What's new?" or update button.
+- **Switch: black screen at the start.** The new settings button no longer starts its background reading before the first main menu, and the Random map list reads its data without a thread. Both made the Astris emulator hang or abort.
+- **Switch: docked and handheld.** Taking the console out of the dock or putting it back now lays the open main menu out again for the new layout. It used to stay at the old size, cut off or small on black.
+- **Russian.** The README lists the Russian translation (translations 0.3.0), and the translations repository has instructions for translating with an AI agent.
+
 ## 0.5.5
 
 - **Local multiplayer in the native apps.** Host a game over TCP/IP and join from another ReHoMM4 build on the same network using **Multiplayer → Join Game → TCP/IP Direct** and the host's IP address. Starting a match and passing the first turn were tested between Android and an Apple Silicon Mac.

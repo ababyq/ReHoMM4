@@ -1931,6 +1931,8 @@ void FollowDock(::recomp::Ctx& c) {
   if (now < next || g_narrowed) return;
   next = now + 1000;
   const int handheld = h4::SwitchHandheld() ? 1 : 0;
+  if (handheld != last) WarnF("h4: the Switch mode is %s (was %s; narrowed %d, wide %d)\n", handheld ? "handheld" : "docked",
+                              last < 0 ? "unknown" : last ? "handheld" : "docked", g_narrowed ? 1 : 0, TheScreen().wide ? 1 : 0);
   if (last < 0 || handheld == last) {
     last = handheld;
     return;
@@ -1941,6 +1943,21 @@ void FollowDock(::recomp::Ctx& c) {
   if (w == kLayoutW || !TheScreen().wide) return;
   const uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx;
   CallGuest(c, 0x8D3750, {uint32_t(w), uint32_t(w == 800 ? 600 : w == 1024 ? 768 : 1024), 1, 1});
+  // The main menu open meanwhile picks its art and places its buttons by the width it was built
+  // for (main_menu::layout, 0x76D9B0): laid out again for the new one (else it stays 800 or 1024
+  // wide, cut or small on black).
+  if (const uint32_t top = Rd32(kTopWindow)) {
+    std::vector<uint32_t> menus;
+    ForChildren(top, [&](uint32_t m) {
+      if (Rd32(m) == kMainMenuVtable) menus.push_back(m);
+    });
+    for (const uint32_t m : menus) {
+      c.ecx = m;
+      CallGuest(c, 0x76D9B0, {uint32_t(kLayoutW)});
+      const Rect r = RectOf(m);
+      InvalidateWhole(c, m, r.r - r.l, r.b - r.t);
+    }
+  }
   c.eax = eax;
   c.ecx = ecx;
   c.edx = edx;

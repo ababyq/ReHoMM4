@@ -506,9 +506,9 @@ Chrome on a Mac.
 
 ## Translations
 
-**Languages today:** English (the original game, built into every app) and **Ukrainian** (interface,
-campaigns, the campaigns' voice-over; The Gathering Storm stays in English). There are no other
-languages yet.
+**Languages today:** English (the original game, built into every app), **Ukrainian** (interface,
+campaigns, the campaigns' voice-over; The Gathering Storm stays in English) and **Russian** (Buka's
+localization). There are no other languages yet.
 
 The translations are not in this repository: they live in their own,
 [ReHoMM4-translations](https://github.com/evilHazzarD/ReHoMM4-translations), and reach the apps
@@ -537,6 +537,14 @@ short:
    request to ReHoMM4-translations. Once it is in a release, every app offers it.
 
 Recording the campaigns' narration in your language is optional (step 7 of the guide).
+
+**With an AI agent (Claude, Codex, others).** The translations repository's README has the list of
+possible languages by code page and a ready prompt to give an agent:
+[Translating with an AI agent](https://github.com/evilHazzarD/ReHoMM4-translations#translating-with-an-ai-agent-claude-codex-others).
+In short: any language in cp1250, cp1251, cp1252, cp1253, cp1254 or cp1257 (Czech, Polish, Slovak,
+Hungarian, Slovenian, Croatian, Romanian, Albanian, Belarusian, Bulgarian, Serbian, Macedonian, French,
+German, Spanish, Italian, Portuguese, Dutch, the Nordic languages, Greek, Turkish, Lithuanian, Latvian,
+Estonian); not Chinese, Japanese, Korean or Arabic.
 
 **A language GOG sells the game in** (an official translation) needs no translating:
 its pack is made from GOG's localized installer as it is (text, fonts, pictures with words,

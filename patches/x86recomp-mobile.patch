@@ -2334,19 +2334,27 @@ index 79d6461..dd34c17 100644
  // ---- files
  inline timespec StatAccessTime(const struct stat& st) {
  #if defined(__APPLE__)
-@@ -52,7 +75,14 @@ inline const char* HostFpProblem() {
+@@ -52,7 +75,22 @@ inline const char* HostFpProblem() {
  #elif defined(__aarch64__)
    // FZ (24), RMode (22-23), the trap enables IDE (15) and IXE..IOE
    // (8-12), and FEAT_AFP's NEP, AH and FIZ (0-2).
 -  if (env.__fpcr & 0x01C09F07u) return "FPCR is not the default";
 +#if defined(__SWITCH__)
-+  const uint64_t fpcr = env;  // newlib's fenv_t is FPCR itself
++  // newlib's fegetenv packs FPCR's trap enables with the sticky FPSR flags
++  // (bits 0-4), which are routinely set: read FPCR itself.
++  uint64_t fpcr;
++  __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
 +#elif defined(__ANDROID__)
 +  const uint64_t fpcr = env.__control;  // bionic's name for FPCR
 +#else
 +  const uint64_t fpcr = env.__fpcr;
 +#endif
-+  if (fpcr & 0x01C09F07u) return "FPCR is not the default";
++  if (fpcr & 0x01C09F07u) {
++    // The value itself, for a console's log (hex, by hand: no stdio here).
++    static char msg[] = "FPCR is not the default (fpcr=0x0000000000000000)";
++    for (int i = 0; i < 16; i++) msg[32 + i] = "0123456789abcdef"[(fpcr >> (60 - 4 * i)) & 15];
++    return msg;
++  }
  #endif
    volatile double one = 1.0, tiny = 0x1p-1022, denormal = 0x1p-1060;
    if (one + 0x1p-53 != 1.0 || one + 0x1.8p-53 == 1.0 || -one - 0x1.8p-53 == -1.0)

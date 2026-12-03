@@ -489,6 +489,11 @@ std::string PlainNotes(const std::string& md) {
 
 void FetchReleases() {
   if (g_wn == kWnLoading || g_wn == kWnReady) return;  // (under g_mu)
+#if defined(__SWITCH__)
+  // Not on the Switch: its HTTPS takes the emulator (Ryujinx) down, as at the start (language.cpp).
+  g_wn = kWnFailed;
+  return;
+#endif
   g_wn = kWnLoading;
   std::thread([] {
     int status = 0;
@@ -876,6 +881,7 @@ void ShowSettings() {
   g_panel.Set(kSettingsW, UiLang(), [](Ui& ui) {
     ui.Close(Close);
     ui.Title(std::string(ui.T("Settings")) + " ReHoMM4 v" H4_VERSION_STRING);
+#if !defined(H4_SWITCH_APP)  // (the Switch has no GitHub check: no What's new?, no update)
     FetchReleases();  // (once: tells whether there is a newer version)
     {  // What's new?; the update check ("Update available" in another colour when there is one)
       const bool newer = g_wn == kWnReady && !g_newer.empty();
@@ -892,6 +898,7 @@ void ShowSettings() {
 #endif
       g_wn_shown = g_wn;
     }
+#endif
     if (!g_saved.empty()) {
       const std::vector<h4::LanguageInfo> all = h4::Languages();
       std::vector<std::string> names;
@@ -999,6 +1006,14 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
   }
   std::unique_lock<std::mutex> l(g_mu);
   if (g_lang.empty()) return;
+#if defined(H4_SWITCH_APP)
+  {  // The art's reading thread is not started before the first main menu: the Switch (Astris)
+     // hangs or aborts when it starts during the intro movie (0.5 started it at the first frame).
+    static bool menu_seen = false;
+    if (shown) menu_seen = true;
+    if (!menu_seen) return;
+  }
+#endif
   if (!DialogArt()) return;  // (the game's dialog art and font: read on a thread, soon after the start)
   if (!g_hooked) {
     g_hooked = true;

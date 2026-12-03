@@ -608,7 +608,13 @@ bool IsRandomMapsFolder(const std::string& folder) {
 // The game's data read on a thread of its own, once (any thread may ask first).
 void StartLoading() {
   int idle = 0;
+#if defined(H4_SWITCH_APP)
+  // No thread on the Switch: Astris aborts (or hangs on a black screen) when this one runs, so the
+  // game's data is read here, in the caller's frame, once (about 300 ms).
+  if (g_load.compare_exchange_strong(idle, 1)) Load();
+#else
   if (g_load.compare_exchange_strong(idle, 1)) std::thread(Load).detach();
+#endif
 }
 
 const random_map::Image* AdventureRightBorder() {
