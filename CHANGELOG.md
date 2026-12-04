@@ -2,6 +2,38 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.0
+
+The first release of this mobile fork, built on upstream 0.5.5.
+
+**New**
+
+- **Import a data archive (.zip)** in the first-start installer, beside the GOG download, the GOG
+  installer files and an installed game's folder. One wrapping folder in the archive is hoisted.
+- **Mod support**: EQmod / Equilibris 3.5 (and the mods built on them) start — the `8bpp16.fon`
+  glyph table and the fixed-address arena the mod's injected code uses are prepared before the
+  game, and the 60 hook targets in the modded executable lift and run.
+- **Chinese**: the menus, panels and mod text show in Chinese (GBK tables).
+- **Settings gear** at the top right of the title menu on phones, with a **trackpad mode** (a finger
+  moves the pointer; a tap clicks where it is) beside the direct touch mode, saved between runs.
+- A new launcher icon and the Chinese app name.
+
+**Fixed**
+
+- The installer's buttons and the picker's result on touch screens; both finger and mouse presses
+  arrive for one tap and now press once.
+- The settings panel and its badge were not redrawn (or shown in the old place) while the title
+  menu idled and drew no frame.
+- Wide-screen layouts: window tree and side-panel placement.
+- On Android the default umask made the log unreadable with `adb`; the log and saves now are.
+- Android static build (`-DRECOMP_STATIC_APP=ON`): the runtime and HLE modules are linked in, which
+  fixes the start-up crash on an unimplemented `DirectDrawCreateEx` import.
+
+**Docs**
+
+- `docs/map-editor.md`: what porting the map editor (`c_e_mod.exe`) takes.
+
+
 ## 0.5.6
 
 Fixes for the Switch and Switch 2 apps.

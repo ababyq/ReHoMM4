@@ -148,9 +148,6 @@ bool OnEvent(void*, SDL_Event* e) {
   if (e->type != SDL_EVENT_MOUSE_BUTTON_DOWN && e->type != SDL_EVENT_MOUSE_BUTTON_UP) return true;
   const float x = e->button.x, y = e->button.y;
   const bool in = x >= g_hit[0] && x < g_hit[2] && y >= g_hit[1] && y < g_hit[3];
-  std::fprintf(stderr, "ui: button %s %.0f,%.0f in %d (hit %.0f,%.0f-%.0f,%.0f)\n",
-               e->type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up", x, y, int(in),
-               g_hit[0], g_hit[1], g_hit[2], g_hit[3]);
   g_taken = in || g_open;
   const bool right = e->button.button == SDL_BUTTON_RIGHT;
   if (e->button.button != SDL_BUTTON_LEFT && !(right && g_open)) return true;
@@ -1138,8 +1135,6 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     g_clicked = false;
     const bool in = ToPicture(g_click_x, g_click_y, pic_now->w, pic_now->h, &px, &py) && px >= 0 && py >= 0 &&
                     px < pic_now->w && py < pic_now->h;
-    std::fprintf(stderr, "ui: click win %.0f,%.0f pic %dx%d in %d px %.1f,%.1f icons_x %d open %d\n",
-                 g_click_x, g_click_y, pic_now->w, pic_now->h, int(in), px, py, g_icons_x, int(g_open));
     if (!g_open) {
       const int rx = int(px) - g_icons_x;
       const size_t i = in && rx >= 0 && py < kGearSide && rx % (kGearSide + kGearGap) < kGearSide
@@ -1189,12 +1184,6 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
   const uint64_t now = pic == &g_gear ? 0 : g_panel.version();
   bool wake = pic != g_shown_pic || g_resized.exchange(false);
   if (pic && (pic != g_shown_pic || now != given)) {
-    {
-      const recomp::gfx::Presentation p2 = recomp::gfx::LastPresentation();
-      std::fprintf(stderr, "ui: show %s %dx%d at %d,%d hit %.0f,%.0f-%.0f,%.0f window %dx%d src %dx%d\n",
-                   pic == &g_gear ? "gear" : "panel", pic->w, pic->h, fx, fy, g_hit[0], g_hit[1], g_hit[2],
-                   g_hit[3], ww, wh, p2.src_w, p2.src_h);
-    }
     recomp::gfx::SetPresentBadge(pic->argb.data(), pic->w, pic->h);
     given = now;
     wake = true;

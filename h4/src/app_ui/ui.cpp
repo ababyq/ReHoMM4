@@ -185,7 +185,6 @@ void Ui::Check(const std::string& label, bool on, std::function<void()> toggle, 
     Text(bx + bs + 10, ly, l, art::kInk);
     ly += lh + 2;
   }
-  std::fprintf(stderr, "ui: check '%s' row y %d..%d\n", label.c_str(), y, y + rh);
   hits_.push_back({left(), y, right(), y + rh, [toggle](int, bool right) {
                      if (!right) toggle();
                    }});
@@ -371,7 +370,6 @@ bool Panel::Click(int x, int y, bool right) {
   for (size_t i = hits_.size(); i-- > 0;) {
     const Ui::Hit& h = hits_[i];
     if ((popup && !h.popup) || x < h.x0 || x >= h.x1 || y < h.y0 || y >= h.y1) continue;
-    std::fprintf(stderr, "ui: click %d,%d hit %d rect %d,%d-%d,%d\n", x, y, int(i), h.x0, h.y0, h.x1, h.y1);
     dirty_ = true;
     const auto fn = h.fn;  // (it may set another panel up: the hits go)
     fn(x, right);
