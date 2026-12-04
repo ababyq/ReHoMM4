@@ -37,7 +37,8 @@ add_subdirectory("${X86RECOMP_DIR}" x86recomp)
 recomp_add_lifted(h4_lifted "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 if(TARGET h4_lifted)
   option(H4_DEBUG_HOOKS "Dev instrumentation of lifted functions (needs the replace lines in lifter.manifest)" OFF)
-  set(_h4_sources src/main.cpp src/hle_extra.cpp src/resolution.cpp src/smooth.cpp)
+  set(_h4_sources src/main.cpp src/hle_extra.cpp src/resolution.cpp src/smooth.cpp
+      src/mod_loader.cpp)
   list(APPEND _h4_sources src/directplay/dpnet.cpp src/directplay/net.c)
   set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS H4_DIRECTPLAY)
   if(H4_DEBUG_HOOKS)
@@ -66,7 +67,7 @@ if(TARGET h4_lifted)
     # The in-app installer (src/install/installer.h): GOG download or the offline installer,
     # unpacked by innoextract (platforms/deps.sh builds it into the prefix).
     list(APPEND _h4_sources src/install/installer.cpp src/install/gog.cpp src/install/inno.cpp
-         src/install/manifest.cpp src/install/json.cpp src/install/hash.cpp
+         src/install/manifest.cpp src/install/json.cpp src/install/hash.cpp src/install/zip.cpp
          src/language.cpp src/intro.cpp src/window_mode.cpp src/pad_config.cpp)
     # The settings over the main menu, drawn into the frame (src/menu_button.h, src/app_ui/).
     list(APPEND _h4_sources src/menu_button_drawn.cpp src/app_ui/text.cpp src/app_ui/ui.cpp)
@@ -193,7 +194,16 @@ if(TARGET h4_lifted)
       "-framework CoreFoundation" "-framework Security" "-framework VideoToolbox"
       "-framework WebKit" ${H4_INNOEXTRACT} ${H4_LZMA} z bz2 iconv)
   else()
-    add_executable(h4 ${_h4_sources} $<TARGET_OBJECTS:h4_lifted>)
+    # The plain build (no installer: the game folder is given with --game-dir or
+    # H4_GAME_DIR, e.g. a mod's). window_mode.cpp keeps the interface's own
+    # functions complete; the app-only parts (installer, save sync, settings UI)
+    # stay out.
+    add_executable(h4 ${_h4_sources} src/window_mode.cpp src/intro.cpp $<TARGET_OBJECTS:h4_lifted>)
+    # Started from the desktop the program must not leave a console behind it;
+    # the port writes its log file itself (main.cpp), so stderr is not needed.
+    if(WIN32)
+      set_target_properties(h4 PROPERTIES WIN32_EXECUTABLE TRUE)
+    endif()
   endif()
   recomp_link_hle(h4 ${_h4_libs})
   if(WIN32)

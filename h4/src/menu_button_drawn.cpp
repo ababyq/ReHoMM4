@@ -148,6 +148,9 @@ bool OnEvent(void*, SDL_Event* e) {
   if (e->type != SDL_EVENT_MOUSE_BUTTON_DOWN && e->type != SDL_EVENT_MOUSE_BUTTON_UP) return true;
   const float x = e->button.x, y = e->button.y;
   const bool in = x >= g_hit[0] && x < g_hit[2] && y >= g_hit[1] && y < g_hit[3];
+  std::fprintf(stderr, "ui: button %s %.0f,%.0f in %d (hit %.0f,%.0f-%.0f,%.0f)\n",
+               e->type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up", x, y, int(in),
+               g_hit[0], g_hit[1], g_hit[2], g_hit[3]);
   g_taken = in || g_open;
   const bool right = e->button.button == SDL_BUTTON_RIGHT;
   if (e->button.button != SDL_BUTTON_LEFT && !(right && g_open)) return true;
@@ -960,6 +963,21 @@ void ShowSettings() {
 #endif
     ui.Check(ui.T("Skip the intro movies (from the next start)"), h4::SkipIntro(),
              [] { h4::SetSkipIntro(!h4::SkipIntro()); });
+    // Touch as a trackpad: a finger moves the game's pointer, a tap clicks where it is (the
+    // direct mode points at the screen). Saved in <data>/touchpad (main.cpp's MobileSetup).
+    ui.Check(ui.T("Trackpad mode (a finger moves the pointer)"), recomp::TouchpadMode(), [] {
+      const bool on = !recomp::TouchpadMode();
+      recomp::SetTouchpadMode(on);
+      std::string dir = h4::SkipIntroPath();
+      const size_t slash = dir.find_last_of("/\\");
+      if (slash != std::string::npos) {
+        if (FILE* f = std::fopen((dir.substr(0, slash) + "/touchpad").c_str(), "w")) {
+          std::fputc(on ? '1' : '0', f);
+          std::fclose(f);
+        }
+      }
+      ShowSettings();  // drawn again: the checkbox's state changed (and its wording)
+    });
 #if defined(H4_SYNC_HELP)
     ui.LabelButton(ui.T("Saved games sync"), "?", ShowSyncHelp);
 #endif
@@ -1120,6 +1138,8 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     g_clicked = false;
     const bool in = ToPicture(g_click_x, g_click_y, pic_now->w, pic_now->h, &px, &py) && px >= 0 && py >= 0 &&
                     px < pic_now->w && py < pic_now->h;
+    std::fprintf(stderr, "ui: click win %.0f,%.0f pic %dx%d in %d px %.1f,%.1f icons_x %d open %d\n",
+                 g_click_x, g_click_y, pic_now->w, pic_now->h, int(in), px, py, g_icons_x, int(g_open));
     if (!g_open) {
       const int rx = int(px) - g_icons_x;
       const size_t i = in && rx >= 0 && py < kGearSide && rx % (kGearSide + kGearGap) < kGearSide
@@ -1169,11 +1189,27 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
   const uint64_t now = pic == &g_gear ? 0 : g_panel.version();
   bool wake = pic != g_shown_pic || g_resized.exchange(false);
   if (pic && (pic != g_shown_pic || now != given)) {
+    {
+      const recomp::gfx::Presentation p2 = recomp::gfx::LastPresentation();
+      std::fprintf(stderr, "ui: show %s %dx%d at %d,%d hit %.0f,%.0f-%.0f,%.0f window %dx%d src %dx%d\n",
+                   pic == &g_gear ? "gear" : "panel", pic->w, pic->h, fx, fy, g_hit[0], g_hit[1], g_hit[2],
+                   g_hit[3], ww, wh, p2.src_w, p2.src_h);
+    }
     recomp::gfx::SetPresentBadge(pic->argb.data(), pic->w, pic->h);
     given = now;
     wake = true;
   }
   if (pic || g_shown_pic) recomp::gfx::SetPresentBadgePos(fx, fy, pic != nullptr);
+  {  // The badge moved (the menu's top right and the play's top centre): show it there now, not at
+     // the game's next frame (a menu that idles never draws one, so the old one would stay).
+    static int shown_fx = -1, shown_fy = -1;
+    if (pic && (fx != shown_fx || fy != shown_fy)) {
+      if (shown_fx >= 0) wake = true;
+      shown_fx = fx, shown_fy = fy;
+    } else if (!pic) {
+      shown_fx = shown_fy = -1;
+    }
+  }
   g_shown_pic = pic;
   if (wake) {  // shown now: the menu, idle, draws nothing new
     l.unlock();  // (showing may wait for the main thread, which may be waiting in OnInput for g_mu)

@@ -82,6 +82,11 @@ target_compile_definitions(recomp_innoextract PRIVATE
 set_source_files_properties(${boost_sources} PROPERTIES
   COMPILE_DEFINITIONS "BOOST_FILESYSTEM_SOURCE;BOOST_IOSTREAMS_SOURCE")
 target_compile_options(recomp_innoextract PRIVATE -O2 -w -fvisibility=hidden -fvisibility-inlines-hidden)
+if(ANDROID)
+  # The NDK's libc++ does not expose std::atomic_ref to Boost.Filesystem's feature test (the C++20
+  # mode above is what iOS needs); Boost.Atomic's fallback is header-only and builtins-based.
+  target_compile_definitions(recomp_innoextract PRIVATE BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF)
+endif()
 if(NINTENDO_SWITCH OR CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
   target_compile_options(recomp_innoextract PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/switch_compat.h)
   # Boost does not know the platform: newlib's POSIX parts.

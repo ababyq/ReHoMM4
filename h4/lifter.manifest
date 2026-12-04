@@ -74,3 +74,68 @@ replace 007A3B00 missile_tick
 replace 007A3A40 missile_dtor
 replace 007DD8D0 flight_tick
 replace 007DD690 flight_dtor
+
+# EQmod (Equilibris 3.5 / ¶«·½¾íÖá) hook targets. The mod rewrites 133 places
+# in .text to jmp into code caves (PE header page 0x400000-0x400FFF and the
+# .text raw tail 0x96F300-0x96FFFF); a tail jmp is not discovered as a call,
+# so every target is an entry point here. Disassembled from the diff of
+# heroes4.exe against h4mod.exe (analysis/hooks.txt: 60 branch hooks, 56
+# distinct targets).
+entry  004002E0 eqmod_004002e0
+entry  004002F6 eqmod_004002f6
+entry  0040037D eqmod_0040037d
+entry  00400387 eqmod_00400387
+entry  004003BE eqmod_004003be
+entry  004003F4 eqmod_004003f4
+entry  004003FB eqmod_004003fb
+entry  00400402 eqmod_00400402
+entry  00400480 eqmod_00400480
+entry  004004C8 eqmod_004004c8
+entry  00400500 eqmod_00400500
+entry  004005C0 eqmod_004005c0
+entry  004005D0 eqmod_004005d0
+entry  004005F0 eqmod_004005f0
+entry  00400600 eqmod_00400600
+entry  00400611 eqmod_00400611
+entry  00400626 eqmod_00400626
+entry  0040065E eqmod_0040065e
+entry  00400690 eqmod_00400690
+entry  00400860 eqmod_00400860
+entry  00400890 eqmod_00400890
+entry  004008B0 eqmod_004008b0
+entry  00400910 eqmod_00400910
+entry  00400980 eqmod_00400980
+entry  004009A0 eqmod_004009a0
+entry  004009B4 eqmod_004009b4
+entry  00400A0C eqmod_00400a0c
+entry  00400AC0 eqmod_00400ac0
+entry  00400AE0 eqmod_00400ae0
+entry  00400B00 eqmod_00400b00
+entry  00400B4A eqmod_00400b4a
+entry  00400B70 eqmod_00400b70
+entry  00400C40 eqmod_00400c40
+entry  00400C71 eqmod_00400c71
+entry  00400C8A eqmod_00400c8a
+entry  00400CA0 eqmod_00400ca0
+entry  00400DAA eqmod_00400daa
+entry  00400E30 eqmod_00400e30
+entry  00400E50 eqmod_00400e50
+entry  00400E90 eqmod_00400e90
+entry  00400EB0 eqmod_00400eb0
+entry  00400ED0 eqmod_00400ed0
+entry  00400EDF eqmod_00400edf
+entry  00400F30 eqmod_00400f30
+entry  00400F50 eqmod_00400f50
+entry  00400FB1 eqmod_00400fb1
+entry  0040D06F eqmod_0040d06f
+entry  005340DB eqmod_005340db
+entry  00553789 eqmod_00553789
+entry  00573204 eqmod_00573204
+entry  0057320B eqmod_0057320b
+entry  0096F430 eqmod_0096f430
+entry  0096F472 eqmod_0096f472
+entry  0096F4A0 eqmod_0096f4a0
+entry  0096FA30 eqmod_0096fa30
+entry  0096FDB0 eqmod_0096fdb0
+entry  0096FE3F eqmod_0096fe3f
+entry  0096FE7F eqmod_0096fe7f

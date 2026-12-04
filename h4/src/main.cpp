@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <initializer_list>
 #include <string>
 
@@ -28,6 +29,8 @@
 #if defined(_WIN32)
 #include <shlobj.h>
 #include <direct.h>
+#include <fcntl.h>
+#include <io.h>
 // MinGW exposes the Microsoft spellings only. Keep the app code below POSIX-shaped.
 // POSIX's: an existing variable kept unless `overwrite`.
 static int setenv(const char* name, const char* value, int overwrite) {
@@ -45,6 +48,7 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>  // main() is SDL's entry point there
 #include <fcntl.h>
+#include <sys/stat.h>  // umask (the log and the saves stay readable with adb)
 #include <unistd.h>
 #endif
 #if defined(H4_SWITCH_APP)
@@ -67,9 +71,12 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 #include "menu_button.h"
 #include "save_sync.h"
 #endif
+#include "intro.h"
+#include "mod_loader.h"
 #include "runtime/gfx/device.h"
 #include "runtime/log.h"
 #include "runtime/hle/kernel32_state.h"
+#include "runtime/hle/user32_window.h"
 #include "runtime/runtime.h"
 
 #if defined(__APPLE__) && TARGET_OS_IOS
@@ -308,9 +315,9 @@ void ChooseLanguage(const std::string& game, const std::string& data) {
   // Its files outside the archives (single scenarios), read in place of the game's.
   recomp::SetTranslationFiles(h4::TranslationFiles(lang != "en" ? patch : "", data + "/translation"));
   setenv("H4_LANG", lang.c_str(), 1);
-#if !defined(H4_TRANSLATIONS_URL)
-  if (h4::Languages().size() < 2) return;  // no translations and nowhere to get them: no button
-#endif
+  // The settings (⚙) are shown even when the game has one language: they hold the touch mode,
+  // the intro movies, the scaling and the rest (menu_button.h); the language list then says only
+  // what the game runs in.
   h4::SetLanguageChoice(lang, saved_path);
   std::fflush(stdout);
 }
@@ -425,7 +432,23 @@ std::string MobileSetup() {
     }
     std::fclose(f);
   }
+  // Testing the installer on a device: H4_INSTALL_AUTO=zip:<path> (or files, gog, folder:<path>) in
+  // that env file plays that button's job before the installer opens (the command line cannot carry
+  // it there). Read here, where the env file was just loaded, so it is in time for the installer.
+  if (const char* sub = std::getenv("H4_INSTALL_AUTO"); sub && *sub) g_install_auto = sub;
   h4::LoadSkipIntro(data + "/skip_intro");
+  // The touch mode (the settings' "Trackpad mode"), in <data>/touchpad: "1" a trackpad, else the
+  // direct mode.
+  {
+    bool trackpad = false;
+    if (FILE* f = std::fopen((data + "/touchpad").c_str(), "r")) {
+      const int ch = std::fgetc(f);
+      trackpad = ch == '1' || ch == 'y' || ch == 'Y';
+      std::fclose(f);
+    }
+    recomp::SetTouchpadMode(trackpad);
+    std::printf("h4: touch %s\n", trackpad ? "trackpad" : "direct");
+  }
   h4::LoadUiLanguageChoice(data);  // the interface's language, if not the game's (ui_text.h)
 #if defined(__ANDROID__) || defined(__APPLE__)
   h4::LoadRenderer(data);  // before the graphics device is made
@@ -567,6 +590,47 @@ namespace recomp::gen {
 void RefreshRandomMapOverlay(Ctx&);
 }
 
+#if defined(_WIN32) && !defined(H4_MOBILE)
+namespace {
+
+// A player starts the game by double-clicking it: no --game-dir and no
+// environment to pass, so the folder the test launcher gave cannot be
+// repeated. Look beside the program: a game_dir.txt with one line (the game's
+// folder, written by the person who set the port up), else the program's own
+// folder when the game's player executable sits next to it (the program
+// copied into the game folder). The usage message stays for everyone else.
+std::string GameDirNextToExe() {
+  char path[MAX_PATH];
+  const DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
+  if (n == 0 || n == MAX_PATH) return std::string();
+  std::string dir(path, n);
+  const size_t cut = dir.find_last_of("\\/");
+  if (cut == std::string::npos) return std::string();
+  dir.resize(cut);
+  {
+    std::ifstream f((dir + "\\game_dir.txt").c_str());
+    std::string line;
+    while (std::getline(f, line)) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+        line.pop_back();
+      size_t first = 0;
+      while (first < line.size() && (line[first] == ' ' || line[first] == '\t')) first++;
+      line.erase(0, first);
+      if (line.size() >= 2 && line.front() == '"' && line.back() == '"')
+        line = line.substr(1, line.size() - 2);
+      if (!line.empty()) return line;
+    }
+  }
+  for (const char* exe : {"h4mod.exe", "heroes4.exe"}) {
+    std::ifstream probe((dir + "\\" + exe).c_str(), std::ios::binary);
+    if (probe) return dir;
+  }
+  return std::string();
+}
+
+}  // namespace
+#endif
+
 #ifdef H4_DIRECTPLAY
 namespace recomp::hle {
 void EnableDirectPlay();
@@ -575,6 +639,11 @@ void PumpDirectPlay(Ctx&);
 #endif
 
 int main(int argc, char** argv) {
+#if defined(H4_MOBILE)
+  // Android's default umask is 077: the log (and everything else the app writes) stayed readable
+  // only by the app, which made a device's log unreadable with adb while debugging it.
+  umask(022);
+#endif
 #ifdef H4_DIRECTPLAY
   const char* directplay_env = std::getenv("H4_DIRECTPLAY");
   bool directplay = !directplay_env || std::strcmp(directplay_env, "0") != 0;
@@ -647,14 +716,69 @@ int main(int argc, char** argv) {
     }
   }
   if (game_dir.empty()) {
+#if defined(_WIN32) && !defined(H4_MOBILE)
+    game_dir = GameDirNextToExe();
+#endif
+  }
+  if (game_dir.empty()) {
     std::fprintf(stderr, "h4: pass --game-dir or set H4_GAME_DIR\n");
     return 2;
   }
   while (game_dir.size() > 1 && game_dir.back() == '/') game_dir.pop_back();
+  std::fprintf(stderr, "h4: game dir: %s\n", game_dir.c_str());
   if (const char* t = std::getenv("H4_TRACE")) recomp::g_trace = *t && *t != '0';
+#if !defined(H4_MOBILE)
+  // This build has no app shell to own a log, and a game started by a shortcut has no console:
+  // keep one beside the game (the previous run's survives as h4-port.log.1).
+  {
+    // A test that runs two copies at once (or one that cannot be stopped) would have both write
+    // the same file: H4_LOG names another log for them.
+    const char* log_env = std::getenv("H4_LOG");
+    const std::string log = log_env && *log_env ? log_env : game_dir + "/h4-port.log";
+    if (!(log_env && *log_env)) {
+      std::remove((log + ".1").c_str());  // Windows rename does not replace
+      std::rename(log.c_str(), (log + ".1").c_str());
+    }
+    bool ok = false;
+#if defined(_WIN32)
+    // Started from the desktop, the process is a GUI one with no handles: MSVCRT's std streams
+    // are then not bound to 1 and 2, so _dup2 leaves every write going nowhere. freopen rebinds
+    // the stream itself (verified: dup2 wrote nothing, freopen wrote); both in append mode so
+    // the two streams cannot overwrite each other's lines.
+    if (FILE* fresh = std::fopen(log.c_str(), "w")) std::fclose(fresh);
+    ok = std::freopen(log.c_str(), "a", stdout) && std::freopen(log.c_str(), "a", stderr);
+#else
+    const int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+      dup2(fd, 1);
+      dup2(fd, 2);
+      close(fd);
+      ok = true;
+    }
+#endif
+    if (std::getenv("H4_LOG_DEBUG")) {
+      if (FILE* boot = std::fopen((game_dir + "/h4-log-boot.txt").c_str(), "w")) {
+        std::fprintf(boot, "log %s: bound %d errno %d\n", log.c_str(), ok ? 1 : 0, errno);
+        std::fclose(boot);
+      }
+    }
+    // Unbuffered: a redirected stderr is block buffered (line buffering only
+    // applies to consoles), and a game killed from outside must leave its log.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    std::fprintf(stderr, "h4: log %s\n", log.c_str());
+    std::fflush(stderr);
+  }
+#endif
 
-  std::string exe = game_dir + "/heroes4.exe";
+  // A mod build ships its engine as another EXE beside the retail one
+  // (h4mod.exe: same image layout, plus patches that keep code in the raw
+  // tail of .text and in the header page). Lift that file when it is there,
+  // so the lifted code matches the image this run loads.
+  std::string exe_name = "heroes4.exe";
   struct stat st;
+  if (stat((game_dir + "/h4mod.exe").c_str(), &st) == 0) exe_name = "h4mod.exe";
+  std::string exe = game_dir + "/" + exe_name;
   if (stat(exe.c_str(), &st) != 0) {
     std::fprintf(stderr, "h4: %s not found\n", exe.c_str());
     return 2;
@@ -663,7 +787,19 @@ int main(int argc, char** argv) {
   recomp::GameConfig game;
   game.id = "h4";
   game.guest_dir = "C:\\Heroes4";
-  game.exe_name = "heroes4.exe";
+  game.exe_name = exe_name;
+  // Patched retail builds of the engine start at a loader stub in the raw
+  // slack past .text (it loads dll.dll, calls its "zk" export and installs
+  // the glyph table it returns, then jumps to the CRT startup). The stub is
+  // x86 code in a DLL call, so the port starts at the CRT startup instead
+  // and mod_loader.cpp installs the table the same way the stub did.
+  game.entry = 0x008E3981;
+  if (stat((game_dir + "/8bpp16.fon").c_str(), &st) == 0) {
+    game.pre_start = [game_dir] {
+      h4::MapModArena();
+      h4::InstallModFontTable(game_dir);
+    };
+  }
   // What the retail installer writes (the GOG install writes nothing).
   const std::string key = "HKLM\\SOFTWARE\\New World Computing\\Heroes of Might and Magic IV\\1.0";
   // The game's own settings key: without a "resolution" (the screen width)
@@ -682,6 +818,15 @@ int main(int argc, char** argv) {
 #if H4_WEB_DYNAMIC
   extern bool h4_prepare_dynamic_game(const char* path);
   if (!h4_prepare_dynamic_game(exe.c_str())) return 2;
+#endif
+#if !defined(H4_MOBILE)
+  // This build has no app shell: the intro switch is the one the app writes and the tests set
+  // (no settings path, so H4_SKIP_INTRO is read). LoadSkipIntro prints the choice.
+  h4::LoadSkipIntro(std::string());
+  // Faults print where they were (guest or host) into the log: a build that
+  // leaves the player with a window that just disappears leaves the reason
+  // behind. H4_FAULT_TRACE=0 still turns it off.
+  setenv("H4_FAULT_TRACE", "1", 0);
 #endif
   return recomp::RunProcess(game, exe, game_dir, game_args);
 }

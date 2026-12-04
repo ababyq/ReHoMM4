@@ -118,7 +118,15 @@ else
   fi
   [[ -f "$ANDROID_NDK/build/cmake/android.toolchain.cmake" ]] ||
     { echo "no Android NDK (set ANDROID_NDK)" >&2; exit 2; }
-  TC="$ANDROID_NDK/toolchains/llvm/prebuilt/darwin-x86_64"
+  # The NDK ships one llvm prebuilt per build host; these scripts run from
+  # macOS and from MSYS on Windows alike.
+  case "$(uname -s)" in
+    Darwin) NDK_HOST=darwin-x86_64 ;;
+    MSYS*|MINGW*|CYGWIN*) NDK_HOST=windows-x86_64 ;;
+    Linux) NDK_HOST=linux-x86_64 ;;
+    *) NDK_HOST=darwin-x86_64 ;;
+  esac
+  TC="$ANDROID_NDK/toolchains/llvm/prebuilt/$NDK_HOST"
   CMAKE_TARGET_ARGS=(-DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake"
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared
     -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_FIND_ROOT_PATH="$PREFIX")

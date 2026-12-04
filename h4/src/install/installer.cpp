@@ -42,6 +42,7 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include "install/manifest.h"
 #include "install/platform.h"
 #include "install/task.h"
+#include "install/zip.h"
 
 namespace h4::install {
 
@@ -203,7 +204,7 @@ SDL_Window* CreateUiWindow() {
 
 std::string Megabytes(uint64_t b) { return std::to_string((b + kMB / 2) / kMB) + " MB"; }
 
-enum { kGog = 1, kFiles, kFolder, kCancel, kBack, kSignOut, kQuit, kLanguage0 = 100 };
+enum { kGog = 1, kFiles, kFolder, kZip, kCancel, kBack, kSignOut, kQuit, kLanguage0 = 100 };
 
 class Installer {
  public:
@@ -236,6 +237,7 @@ class Installer {
     if (autostart_ == "files-fd") setenv("H4_TEST_FDS", "1", 1), autostart_ = "files";
     if (autostart_ == "files") OnPress(kFiles);
     if (autostart_ == "gog") OnPress(kGog);
+    if (autostart_.rfind("zip:", 0) == 0) StartZipImport(autostart_.substr(4));  // test: that archive
     if (autostart_.rfind("folder:", 0) == 0) {  // test: that folder as if picked (desktop)
       const std::string root = autostart_.substr(7);
       std::vector<PickedFile> files;
@@ -252,7 +254,7 @@ class Installer {
         if (Scroll(e)) continue;
         if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
           SDL_ConvertEventToRenderCoordinates(ui_.ren, &e);
-          OnPress(ui_.Hit(e.button.x, e.button.y));
+          Press(ui_.Hit(e.button.x, e.button.y), e.button.x, e.button.y);
         }
         if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_AC_BACK && screen_ == Screen::Busy)
           OnPress(kCancel);
@@ -278,8 +280,18 @@ class Installer {
   std::string Download() const { return files_ + "/game.download"; }
   std::string Unpack() const { return files_ + "/game.unpack"; }
 
-  void OnPress(int id) {
+  // A tap on a button. SDL may report one tap as a finger and as the mouse both (and this window
+  // is up before the runtime turns the hint for that off): a press within 400 ms and 40 pixels of
+  // the last one is the same tap, not a second.
+  void Press(int id, float x, float y) {
     if (!id) return;
+    const Uint64 now = SDL_GetTicks();
+    if (now - press_ms_ < 400 && std::fabs(x - press_x_) < 40 && std::fabs(y - press_y_) < 40) return;
+    press_ms_ = now, press_x_ = x, press_y_ = y;
+    OnPress(id);
+  }
+
+  void OnPress(int id) {    if (!id) return;
     if (id == kQuit) {  // an unfinished job stops (Run: cancelled, joined); a download continues next time
       fprintf(stderr, "installer: closed (%s)\n",
               screen_ == Screen::Menu ? "at the menu" : screen_ == Screen::Picking ? "waiting for picked files"
@@ -290,6 +302,7 @@ class Installer {
     if (screen_ == Screen::Menu && id == kGog) StartGog();
     else if (screen_ == Screen::Menu && id == kFiles) StartFiles();
     else if (screen_ == Screen::Menu && id == kFolder) StartFolder();
+    else if (screen_ == Screen::Menu && id == kZip) StartZip();
     else if (screen_ == Screen::Menu && id == kSignOut) { session_.SignOut(); RemoveTree(Download()); }
     else if (screen_ == Screen::Busy && id == kCancel) task_->cancel = true;
     else if (screen_ == Screen::Error && id == kBack) screen_ = Screen::Menu;
@@ -418,12 +431,80 @@ class Installer {
     else ShowError("The folder picker could not be opened.");
   }
 
+  // A .zip holding the game's files (a ready "game" folder, or the mod's folder with h4mod.exe in
+  // it): picked with the system's file picker, unpacked into <files>/game (PollPicked,
+  // StartZipImport).
+  void StartZip() {
+    picking_zip_ = true;
+    if (BeginPickFiles()) screen_ = Screen::Picking;
+    else ShowError("The file picker could not be opened.");
+  }
+
+  // Unpacks `archive` into <files>/game. The archive may hold the game's own folder (one folder
+  // with h4mod.exe or heroes4.exe in it): that folder's files are put at the top, so the game is
+  // found in <files>/game either way.
+  void StartZipImport(const std::string& archive) {
+    const std::string dest = files_ + "/game";
+    fprintf(stderr, "installer: unpacking %s into %s\n", archive.c_str(), dest.c_str());
+    RemoveTree(dest);
+    Start([this, archive, dest](Task* t, std::string* error) -> bool {
+      t->SetPhase("Opening the archive");
+      if (!UnzipFile(archive, dest, [t](uint64_t done, uint64_t total) {
+            t->done = done;
+            t->total = total;
+            return !t->cancel;
+          }, error))
+        return false;
+      auto has_game = [](const std::string& dir) {
+        std::error_code ec;
+        for (const char* exe : {"h4mod.exe", "heroes4.exe"})
+          if (std::filesystem::exists(std::filesystem::path(dir) / exe, ec)) return true;
+        return false;
+      };
+      if (has_game(dest)) return true;
+      // One level down only (a "game" folder, or "heroes4/game"): exactly one folder with the exe.
+      t->SetPhase("Laying out the game's files");
+      std::error_code ec;
+      std::filesystem::path found;
+      for (std::filesystem::directory_iterator it(dest, ec), end; !ec && it != end; it.increment(ec))
+        if (it->is_directory() && has_game(it->path().string())) {
+          if (!found.empty()) {
+            found.clear();
+            break;  // two candidates: no guessing
+          }
+          found = it->path();
+        }
+      if (found.empty()) {
+        *error = "The archive holds no game: no h4mod.exe or heroes4.exe in it.";
+        return false;
+      }
+      for (std::filesystem::directory_iterator it(found, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::filesystem::path to = std::filesystem::path(dest) / it->path().filename();
+        std::filesystem::rename(it->path(), to, ec);
+        if (ec) {
+          *error = "Could not lay out \"" + it->path().filename().string() + "\".";
+          return false;
+        }
+      }
+      std::filesystem::remove(found, ec);
+      return has_game(dest);
+    }, dest);
+  }
+
   void PollPicked() {
     std::vector<PickedFile> files;
     if (!PickedFiles(&files)) return;
     if (files.empty()) {  // cancelled
       picking_folder_ = false;
+      picking_zip_ = false;
       screen_ = Screen::Menu;
+      return;
+    }
+    if (picking_zip_) {
+      picking_zip_ = false;
+      picked_ = true;
+      own_installer_.clear();  // picked: the player's archive, where they keep it
+      StartZipImport(files[0].path);
       return;
     }
     if (picking_folder_) {
@@ -727,7 +808,7 @@ class Installer {
       else ShowError(error_);
       return;
     }
-    if (ok_ && rename(out_.c_str(), (files_ + "/game").c_str()) == 0) {
+    if (ok_ && (out_ == files_ + "/game" || rename(out_.c_str(), (files_ + "/game").c_str()) == 0)) {
       fprintf(stderr, "installer: game installed into %s/game\n", files_.c_str());
       for (const std::string& p : own_installer_) {
         if (std::remove(p.c_str()) == 0) fprintf(stderr, "installer: removed %s\n", p.c_str());
@@ -793,6 +874,8 @@ class Installer {
 #endif
 #if !defined(H4_SWITCH_APP)
       ui_.AddButton(kFolder, y, "Use an installed game (its folder)", 38);
+      y += ch * 4.4f;
+      ui_.AddButton(kZip, y, "Import a data archive (.zip)", 38);
       y += ch * 4.6f;
 #else
       y += ch * 0.2f;
@@ -801,7 +884,9 @@ class Installer {
       y = ui_.Paragraph(y,
 #if defined(__ANDROID__)
           "Installer files: setup_heroes_of_might_and_magic_4_complete_...exe and its -1.bin "
-          "(pick both, or adb push them to " + files_ + "). Or adb push a ready \"game\" folder there."
+          "(pick both, or adb push them to " + files_ + "). Or pick a .zip holding the game's "
+          "files (the mod's folder with h4mod.exe works too), or adb push a ready \"game\" folder "
+          "there."
 #elif defined(H4_SWITCH_APP)
           "Install the game on a computer from your GOG library (gog.com > Games > Heroes of "
           "Might and Magic IV: Complete), then copy its folder (the one with heroes4.exe) to the "
@@ -932,9 +1017,11 @@ class Installer {
       case SDL_EVENT_FINGER_DOWN:
       case SDL_EVENT_FINGER_MOTION:
       case SDL_EVENT_FINGER_UP: {
-        // A finger, when SDL does not make it the mouse (the runtime's SDL_HINT_TOUCH_MOUSE_EVENTS
-        // off): the same drag, and a tap presses a button. (On, its mouse events do that.)
-        if (SDL_GetHintBoolean(SDL_HINT_TOUCH_MOUSE_EVENTS, true)) return false;
+        // A finger, when SDL does not make it the mouse. The runtime that owns
+        // SDL_HINT_TOUCH_MOUSE_EVENTS turns it off once the game's window is up (it makes the mouse
+        // itself from the fingers then), and this window belongs to the same process before that:
+        // whether or not the hint is still on, a tap on it has to press. Should SDL also make a
+        // mouse event of the tap, the loop drops that one (finger_up_ms_).
         const float fx = e.tfinger.x * ui_.w, fy = e.tfinger.y * ui_.h;
         if (e.type == SDL_EVENT_FINGER_DOWN) {
           dragging_ = true;
@@ -946,7 +1033,7 @@ class Installer {
           drag_y_ = fy;
         } else if (e.type == SDL_EVENT_FINGER_UP) {
           dragging_ = false;
-          if (dragged_ <= ch * 1.5f) OnPress(ui_.Hit(fx, fy));
+          if (dragged_ <= ch * 1.5f) Press(ui_.Hit(fx, fy), fx, fy);
         }
         return true;
       }
@@ -974,6 +1061,8 @@ class Installer {
   Screen scrolled_screen_ = Screen::Menu;
   bool dragging_ = false;
   float drag_y_ = 0, dragged_ = 0;
+  Uint64 press_ms_ = 0;  // the last tap that pressed (not one as the mouse after a finger's)
+  float press_x_ = 0, press_y_ = 0;
 
   std::string files_, autostart_;
   Ui ui_;
@@ -982,7 +1071,7 @@ class Installer {
   std::unique_ptr<Task> task_;
   std::thread worker_;
   std::atomic<bool> finished_{false};
-  bool ok_ = false, picked_ = false, picking_folder_ = false;
+  bool ok_ = false, picked_ = false, picking_folder_ = false, picking_zip_ = false;
   bool quit_ = false;                  // closed (the window, or ✕ on the Mac and Linux)
   bool listing_languages_ = false;     // the job after signing in: GOG's languages
   std::vector<std::string> gog_langs_;  // they, for Screen::Language

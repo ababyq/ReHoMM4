@@ -157,9 +157,17 @@ if ! done_or_force "$PREFIX/lib/libavcodec.a"; then
   cp "$SRC/ffmpeg-$FFMPEG_V/COPYING.LGPLv2.1" "$PREFIX/COPYING.ffmpeg.LGPLv2.1"
   # "-framework X" pairs: CMake de-duplicates the repeated "-framework" word of pkg-config
   # flags, leaving bare "CoreVideo" on the link line. One token each.
-  sed -i '' -E 's/-framework ([A-Za-z]+)/-Wl,-framework,\1/g' "$PREFIX"/lib/pkgconfig/*.pc
+  if [[ "$(uname -s)" == Darwin ]]; then
+    sed -i '' -E 's/-framework ([A-Za-z]+)/-Wl,-framework,\1/g' "$PREFIX"/lib/pkgconfig/*.pc
+  fi
   # Linux: libatomic inside the binary (not every system has libatomic.so.1).
-  [[ $TARGET == linux* ]] && sed -i '' -E 's/-latomic/-l:libatomic.a/g' "$PREFIX"/lib/pkgconfig/*.pc
+  if [[ $TARGET == linux* ]]; then
+    if [[ "$(uname -s)" == Darwin ]]; then
+      sed -i '' -E 's/-latomic/-l:libatomic.a/g' "$PREFIX"/lib/pkgconfig/*.pc
+    else
+      sed -i -E 's/-latomic/-l:libatomic.a/g' "$PREFIX"/lib/pkgconfig/*.pc
+    fi
+  fi
   rm -rf "$BLD/ffmpeg"
 fi
 echo "ffmpeg: ok"

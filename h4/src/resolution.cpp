@@ -794,14 +794,45 @@ bool PaintWingsOn(::recomp::Ctx& c, uint32_t prim, int ox, int oy, const Rect& h
   return true;
 }
 
+std::string ClassOf(uint32_t obj);  // below
+
 // Dev aid: H4_DUMP_WINDOWS=1 logs the window tree (vtable, rectangle,
 // visibility) whenever the wings come or go.
 void DumpTree(uint32_t w, int depth) {
-  WarnF("h4: %*s%08X vt %08X rect %d,%d-%d,%d vis %u\n", depth * 2, "", w, Rd32(w),
-        int(Rd32(w + 0x90)), int(Rd32(w + 0x94)), int(Rd32(w + 0x98)), int(Rd32(w + 0x9C)),
-        GPtr(w + kVisible)[0]);
-  if (depth >= 1) return;
+  WarnF("h4: %*s%08X vt %08X %s rect %d,%d-%d,%d vis %u\n", depth * 2, "", w, Rd32(w),
+        ClassOf(w).c_str(), int(Rd32(w + 0x90)), int(Rd32(w + 0x94)), int(Rd32(w + 0x98)),
+        int(Rd32(w + 0x9C)), GPtr(w + kVisible)[0]);
+  if (depth >= 5) return;
   ForChildren(w, [&](uint32_t ch) { DumpTree(ch, depth + 1); });
+}
+
+// Dev aid: H4_DEBUG_FRAME=1 logs, once a second, what the host window and
+// the game think the screen is, and the window tree.
+void DebugFrame() {
+  static const bool on = Env("DEBUG_FRAME") != nullptr;
+  if (!on) return;
+  static uint64_t last = 0;
+  const uint64_t now = SDL_GetTicks();
+  if (now - last < 1000) return;
+  last = now;
+  int n = 0;
+  SDL_Window** wins = SDL_GetWindows(&n);
+  for (int i = 0; i < n; ++i) {
+    int w = 0, h = 0, pw = 0, ph = 0, x = 0, y = 0;
+    SDL_GetWindowSize(wins[i], &w, &h);
+    SDL_GetWindowSizeInPixels(wins[i], &pw, &ph);
+    SDL_GetWindowPosition(wins[i], &x, &y);
+    WarnF("h4: debug: window %d '%s' %dx%d pixels %dx%d at %d,%d\n", i,
+          SDL_GetWindowTitle(wins[i]), w, h, pw, ph, x, y);
+  }
+  SDL_free(wins);
+  const uint32_t top = Rd32(kTopWindow);
+  const Rect lay = Layout();
+  const int screen_w = int(Rd32(kScreenW)), screen_h = int(Rd32(kScreenW + 4));
+  WarnF("h4: debug: screen %dx%d wide %u layouts %u layout %dx%d rect %d,%d-%d,%d game %dx%d top %08X\n",
+        TheScreen().w, TheScreen().h, TheScreen().wide ? 1u : 0u, TheScreen().layouts ? 1u : 0u,
+        kLayoutW, kLayoutH, lay.l, lay.t, lay.r, lay.b, screen_w, screen_h, top);
+  if (top) DumpTree(top, 0);
 }
 
 bool g_wings = false;          // the wings are wanted
@@ -1392,7 +1423,46 @@ void NewestFirst(::recomp::Ctx& c, uint32_t dialog) {
   c.esp = esp;
 }
 
+// Dev aid: H4_DUMP_FRAME=<file.bmp> saves the presented frame (the game's
+// 1024x768 front buffer, before the device scales it to the window) once
+// the main menu is alone. Let the game run a few seconds first.
+void DumpFrameOnce() {
+  static const char* path = Env("DUMP_FRAME");
+  static bool done = false;
+  if (!path || !*path || done || !MainMenuAlone()) return;
+  done = true;
+  gfx::Device* dev = ::recomp::ddraw::Gfx();
+  const int w = int(Rd32(kScreenW)), h = int(Rd32(kScreenW + 4));
+  if (!dev || w <= 0 || h <= 0) return;
+  std::vector<uint8_t> px(size_t(w) * h * 4);
+  const ::recomp::gfx::Rect r{0, 0, w, h};
+  dev->ReadBackFront(r, px.data(), uint32_t(w * 4), gfx::Format::X8R8G8B8);
+  const uint32_t row = uint32_t((w * 3 + 3) & ~3), size = 54 + row * uint32_t(h);
+  std::vector<uint8_t> bmp(size, 0);
+  std::memcpy(bmp.data(), "BM", 2);
+  auto put = [&](int at, uint32_t v) { std::memcpy(bmp.data() + at, &v, 4); };
+  put(2, size); put(10, 54); put(14, 40); put(18, uint32_t(w)); put(22, uint32_t(h));
+  bmp[26] = 1; bmp[28] = 24;
+  for (int y = 0; y < h; ++y) {
+    uint8_t* out = bmp.data() + 54 + size_t(h - 1 - y) * row;
+    const uint8_t* in = px.data() + size_t(y) * w * 4;
+    for (int x = 0; x < w; ++x) {
+      out[x * 3 + 0] = in[x * 4 + 0];
+      out[x * 3 + 1] = in[x * 4 + 1];
+      out[x * 3 + 2] = in[x * 4 + 2];
+    }
+  }
+  if (FILE* f = std::fopen(path, "wb")) {
+    std::fwrite(bmp.data(), 1, bmp.size(), f);
+    std::fclose(f);
+    WarnF("h4: frame saved to %s (%dx%d)\n", path, w, h);
+  } else {
+    WarnF("h4: cannot write %s\n", path);
+  }
+}
+
 void UpdateMenuOverlays(::recomp::Ctx& c) {
+  DumpFrameOnce();
   const uint32_t dialog = NewMapDialog();
   const bool menu = MainMenuAlone() && !dialog;
   if (menu && h4::SkipIntroMoviesNow()) h4::SkipIntroMovies(false);
@@ -1404,7 +1474,10 @@ void UpdateMenuOverlays(::recomp::Ctx& c) {
   const int menu_x = Wide() ? lay.l + kLayoutW - 14 : int(Rd32(kScreenW)) - 14;
   const int menu_y = Wide() ? lay.t + 14 : 14;
   const int menu_left = Wide() ? lay.l + 14 : 14;
-  if (!menu) h4::ShowLanguageButton(false, menu_x, menu_y, menu_left);
+  // The settings gear: at the main menu's top right; during play at the top centre (the game's
+  // own buttons are in the top right corner there). Its panel takes the clicks it gets before the
+  // game (menu_button.h), so it can be opened anywhere.
+  if (!menu) h4::ShowLanguageButton(true, int(Rd32(kScreenW)) / 2 + 20, 14);
 
   const Rect r = dialog ? RectOf(dialog) : Rect{0, 0, 0, 0};
   std::string open;
@@ -1419,6 +1492,35 @@ void UpdateMenuOverlays(::recomp::Ctx& c) {
 }
 
 void KeepWide(::recomp::Ctx& c) {
+  DebugFrame();
+  // H4_TEST_TOGGLE=<n>: at the n-th present, call the game's own full-screen
+  // toggle (0x8D3710) — the very call the Options dialog's box makes — so a
+  // display-mode change can be reproduced without driving the dialog.
+  {
+    static int at = -2;
+    static int seen = 0;
+    static uint64_t last_toggle = 0;
+    static int every = 0;
+    if (at == -2) {
+      const char* e = std::getenv("H4_TEST_TOGGLE");
+      at = e ? std::atoi(e) : 0;
+      const char* ev = std::getenv("H4_TEST_TOGGLE_EVERY");
+      every = ev ? std::atoi(ev) : 0;
+    }
+    const uint64_t now = SDL_GetTicks();
+    const bool again = every > 0 && now - last_toggle >= uint64_t(every) * 1000;
+    if (at > 0 && ++seen == at) {
+      WarnF("h4: test: toggling full screen");
+      CallGuest(c, 0x008D3710, {});
+      WarnF("h4: test: toggle returned");
+      last_toggle = now;
+    } else if (at > 0 && again && seen > at) {
+      last_toggle = now;
+      WarnF("h4: test: toggling full screen again");
+      CallGuest(c, 0x008D3710, {});
+      WarnF("h4: test: toggle returned again");
+    }
+  }
   h4::TestWindowMode();
   h4::TakeRandomMapRedraw();
   UpdateMenuOverlays(c);
@@ -2044,6 +2146,7 @@ uint32_t g_fullscreen_box = 0;  // the box made right after the resolution group
 
 void f_007CA0D0(::recomp::Ctx& c) {
   const bool app_size = TheScreen().w != 0;
+  WarnF("h4: options dialog ctor: this %08X, app screen %d", c.ecx, int(app_size));
   if (app_size) {
     g_options_dialog = c.ecx;
     g_resolution_buttons.clear();
@@ -2170,7 +2273,21 @@ void f_008D3750(::recomp::Ctx& c) {
   }
   if (s.w) Wr32(args + 12, full_now ? 1 : 0);
 #else
-  if (s.w) Wr32(args + 12, 1);
+  // No app shell: the game's own full screen choice is the host window's too
+  // (the Options dialog's box asks set_mode to leave full screen; the game's
+  // own window procedure does the same on WM_ACTIVATE, which must not be
+  // taken as the player's choice). Not asking: the game keeps its guess.
+  WarnF("h4: set_mode %d x %d repaint %u full %u screen %d full_now %d activation %d\n",
+        int(Rd32(args)), int(Rd32(args + 4)), Rd32(args + 8) & 0xFF, Rd32(args + 12) & 0xFF,
+        s.w, h4::Fullscreen() ? 1 : 0,
+        (Rd32(c.esp) == 0x8D16CEu || Rd32(c.esp) == 0x8D1705u || Rd32(c.esp) == 0x8D170Fu) ? 1 : 0);
+  const bool asked_full = (Rd32(args + 12) & 0xFF) != 0;
+  const uint32_t ret = Rd32(c.esp);
+  const bool activation = ret == 0x8D16CE || ret == 0x8D1705 || ret == 0x8D170F;
+  if ((Rd32(args + 8) & 0xFF) && !activation && asked_full != h4::Fullscreen()) {
+    h4::SetFullscreen(asked_full);
+  }
+  Wr32(args + 12, h4::Fullscreen() ? 1 : 0);
 #endif
   // The Options dialog's 800x600 / 1024x768 / 1280x1024 (phones, tablets, the Switch; wide): the
   // layout switched, the adventure frame put back in the old one first (the game lays it out anew
