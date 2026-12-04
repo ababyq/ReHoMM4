@@ -450,6 +450,15 @@ std::string MobileSetup() {
     std::printf("h4: touch %s\n", trackpad ? "trackpad" : "direct");
   }
   h4::LoadUiLanguageChoice(data);  // the interface's language, if not the game's (ui_text.h)
+  // This fork's interface is Chinese first (the words live in h4/ui_text/zh.json): a fresh install
+  // with nothing chosen yet takes 简体中文, so the installer and the game are Chinese from the start.
+  // H4_UI_LANG (or the settings' own choice) still wins.
+  if (h4::UiLanguageChoice().empty()) {
+    if (const char* l = std::getenv("H4_UI_LANG"); l && *l)
+      h4::SetUiLanguageChoice(l);
+    else if (h4::UiWords("zh"))
+      h4::SetUiLanguageChoice("zh");
+  }
 #if defined(__ANDROID__) || defined(__APPLE__)
   h4::LoadRenderer(data);  // before the graphics device is made
 #endif

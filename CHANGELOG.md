@@ -2,6 +2,30 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.1
+
+A Chinese-interface release: the settings panel and the first-start installer are fully
+localized, and the installer no longer crashes when the data has not been installed yet.
+
+**New**
+
+- **Chinese interface language**: a `zh` word list (316 strings) ships with the app, the default
+  interface language on this fork, selectable in the settings' interface-language list. A Noto
+  Sans SC subset font is embedded, so the app's own text draws as Chinese.
+- **Chinese first-start installer**: every title, button, hint and progress line is translated,
+  drawn with the same CJK font.
+- The installer's data-need line now shows the size once (e.g. `(1014 MB)`).
+- The READMEs (Chinese / English / Traditional Chinese) gained screenshots, a section thanking the
+  mod's authors (东方卷轴 by DarkRain, Equilibris / EQmod 3.5 by Delai and the EQ team) and a
+  description of the data archive.
+
+**Fixed**
+
+- The installer crashed in `random_map::Resources::Open` → `recomp::HostPath` when the game had
+  not been started yet (`g_proc` null): the app's own font renderer asked the game's font loader
+  for a font before the game existed. `HostPathsReady()` now guards that, and the app falls back
+  to its bundled fonts.
+
 ## 0.6.0
 
 The first release of this mobile fork, built on upstream 0.5.5.

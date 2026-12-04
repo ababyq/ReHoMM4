@@ -36,6 +36,7 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include <utility>
 #include <vector>
 
+#include "app_ui/text.h"  // the app's font (with Chinese), for the installer's own words
 #include "install/gog.h"
 #include "install/hash.h"
 #include "install/inno.h"
@@ -43,6 +44,7 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include "install/platform.h"
 #include "install/task.h"
 #include "install/zip.h"
+#include "ui_text.h"
 
 namespace h4::install {
 
@@ -67,6 +69,8 @@ struct Ui {
   float w = 0, h = 0, s = 1;           // output pixels, text scale
   SDL_FRect safe{};                     // usable area (notch, rounded corners)
   std::vector<Button> buttons;
+  std::string lang = "en";  // the interface's language when none is chosen (ui_text.h)
+  std::map<std::string, SDL_Texture*> tex;  // words drawn, by their scale (Text)
 
   float Ch() const { return 8 * s; }    // character cell
   void Measure() {
@@ -113,48 +117,111 @@ struct Ui {
     safe = {safe.x + m, safe.y + m, safe.w - 2 * m, safe.h - 2 * m};
   }
   void Color(uint8_t r, uint8_t g, uint8_t b) { SDL_SetRenderDrawColor(ren, r, g, b, 255); }
-  // Text at (x, y) in pixels, scale `k` times the base scale.
+  // The interface's words (ui_text.h: h4/ui_text/<code>.json) in the language chosen in the
+  // settings, else `lang` (English before any is chosen; this fork's default is Chinese).
+  std::string T(const char* english) const {
+    const std::string c = h4::UiLanguageChoice();
+    return h4::TrIn(c.empty() ? lang : c, english);
+  }
+  std::string T(const char* english, std::initializer_list<std::string> args) const {
+    const std::string c = h4::UiLanguageChoice();
+    return h4::TrIn(c.empty() ? lang : c, english, args);
+  }
+  // The app font's size for a line of this scale (drawing it at the same height as the old cell).
+  int WriterSize(float k) const { return std::max(1, int(std::lround(Ch() * k / 1.1f))); }
+  int TextW(const std::string& t, float k = 1) const {
+    if (t.empty()) return 0;
+    return h4::app_ui::Writer(WriterSize(k), lang).Width(t);
+  }
+  // Text at (x, y) in pixels, scale `k` times the base scale: the app's own font (with Chinese), in
+  // the colour Color() set last, drawn once per word into a texture.
   void Text(float x, float y, const std::string& t, float k = 1) {
-    SDL_SetRenderScale(ren, s * k, s * k);
-    SDL_RenderDebugText(ren, x / (s * k), y / (s * k), t.c_str());
-    SDL_SetRenderScale(ren, 1, 1);
+    if (t.empty()) return;
+    const std::string key = std::to_string(int(std::lround(k * 100))) + ": " + t;
+    SDL_Texture* tx = nullptr;
+    auto it = tex.find(key);
+    if (it != tex.end()) {
+      tx = it->second;
+    } else {
+      h4::app_ui::Writer w(WriterSize(k), lang);
+      const int iw = w.Width(t), ih = w.Height();
+      if (iw < 1 || ih < 1) return;
+      std::vector<uint32_t> px(size_t(iw) * size_t(ih), 0u);
+      w.Draw(px, iw, ih, 0, 0, t, 0xFFFFFFFFu);
+      tx = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, iw, ih);
+      if (!tx) return;
+      SDL_SetTextureBlendMode(tx, SDL_BLENDMODE_BLEND);
+      SDL_UpdateTexture(tx, nullptr, px.data(), iw * 4);
+      tex[key] = tx;
+    }
+    uint8_t r = 255, g = 255, b = 255, a = 255;
+    SDL_GetRenderDrawColor(ren, &r, &g, &b, &a);
+    SDL_SetTextureColorMod(tx, r, g, b);
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(tx, &tw, &th);
+    const SDL_FRect dst{x, y, tw, th};
+    SDL_RenderTexture(ren, tx, nullptr, &dst);
   }
   void Centered(float y, const std::string& t, float k = 1) {
-    Text(safe.x + (safe.w - float(t.size()) * Ch() * k) / 2, y, t, k);
+    Text(safe.x + (safe.w - float(TextW(t, k))) / 2, y, t, k);
   }
   int Columns(float k = 1) const { return std::max(10, int(safe.w / (Ch() * k))); }
-  // Lines of `t` wrapped at `cols` (on spaces; "\n" breaks).
-  static std::vector<std::string> Wrap(const std::string& t, int cols) {
+  // Lines of `t` wrapped to the safe area's width (after a space; a word too long for a line, and
+  // Chinese, between characters), with a newline breaking.
+  std::vector<std::string> Wrap(const std::string& t, float k = 1) const {
+    const float max_w = std::max(1.0f, safe.w);
+    h4::app_ui::Writer w(WriterSize(k), lang);
     std::vector<std::string> out;
-    std::string line, word;
-    auto flush_word = [&] {
-      if (word.empty()) return;
-      if (!line.empty() && int(line.size() + 1 + word.size()) > cols) out.push_back(line), line.clear();
-      while (int(word.size()) > cols) out.push_back(word.substr(0, cols)), word.erase(0, cols);
-      line += (line.empty() ? "" : " ") + word;
-      word.clear();
-    };
-    for (char c : t) {
-      if (c == '\n') { flush_word(); out.push_back(line); line.clear(); }
-      else if (c == ' ') flush_word();
-      else word.push_back((unsigned char)c < 0x80 ? c : '?');  // the debug font is ASCII
+    std::string line;
+    float lw = 0;
+    size_t space_pos = std::string::npos;
+    for (size_t i = 0; i < t.size();) {
+      if (t[i] == '\n') {
+        out.push_back(line);
+        line.clear();
+        lw = 0;
+        space_pos = std::string::npos;
+        ++i;
+        continue;
+      }
+      size_t j = i + 1;
+      while (j < t.size() && (uint8_t(t[j]) & 0xC0) == 0x80) ++j;  // a whole UTF-8 character
+      const std::string ch = t.substr(i, j - i);
+      const float cw = float(w.Width(ch));
+      if (!line.empty() && lw + cw > max_w) {
+        if (space_pos != std::string::npos) {  // a Latin line: after its last space
+          out.push_back(line.substr(0, space_pos));
+          line = line.substr(space_pos + 1);
+          lw = float(w.Width(line));
+        } else {  // a word of its own, or Chinese: between characters
+          out.push_back(line);
+          line.clear();
+          lw = 0;
+        }
+        space_pos = std::string::npos;
+      }
+      line += ch;
+      lw += cw;
+      if (ch == " ") space_pos = line.size() - 1;
+      i = j;
     }
-    flush_word();
     if (!line.empty()) out.push_back(line);
     return out;
   }
   // Wrapped, centred paragraph from y; returns the y below it.
   float Paragraph(float y, const std::string& t, float k = 1) {
-    for (const std::string& l : Wrap(t, Columns(k))) {
+    for (const std::string& l : Wrap(t, k)) {
       Centered(y, l, k);
       y += Ch() * k * 1.5f;
     }
     return y;
   }
   void AddButton(int id, float y, const std::string& label, float width_chars = 0) {
-    const float bw = std::min(safe.w, (width_chars ? width_chars : float(label.size()) + 6) * Ch());
+    const std::string l = T(label.c_str());
+    const float lw = std::max(Ch(), float(TextW(l)));
+    const float bw = std::min(safe.w, (width_chars ? width_chars : lw / Ch() + 6) * Ch());
     const float bh = Ch() * 3.2f;
-    Button b{{safe.x + (safe.w - bw) / 2, y, bw, bh}, label, id};
+    Button b{{safe.x + (safe.w - bw) / 2, y, bw, bh}, l, id};
     buttons.push_back(b);
   }
   void DrawButtons() {
@@ -166,7 +233,7 @@ struct Ui {
       SDL_FRect in{b.r.x + 2, b.r.y + 2, b.r.w - 4, b.r.h - 4};
       SDL_RenderRect(ren, &in);
       Color(250, 236, 200);
-      Text(b.r.x + (b.r.w - float(b.label.size()) * Ch()) / 2, b.r.y + (b.r.h - Ch()) / 2, b.label);
+      Text(b.r.x + (b.r.w - float(TextW(b.label))) / 2, b.r.y + (b.r.h - float(TextW("A"))) / 2, b.label);
     }
   }
   int Hit(float x, float y) const {
@@ -852,16 +919,16 @@ class Installer {
     const float top = room > 0 ? ui_.safe.y + ch - scroll_ : ui_.safe.y + std::max(ch, (ui_.safe.h - content_h_) / 2);
     float y = top;
     ui_.Color(232, 190, 96);
-    ui_.Centered(y, "HEROES OF MIGHT AND MAGIC IV", 1.5f);
+    ui_.Centered(y, ui_.T("HEROES OF MIGHT AND MAGIC IV"), 1.5f);
     y += ch * 3.5f;
     ui_.Color(200, 190, 170);
     if (screen_ == Screen::Menu) {
       const bool resume = IsDirectory(Download());
-      y = ui_.Paragraph(y, "The game files are needed once (" + Megabytes(ManifestBytes()) +
-                               "). Use your GOG copy of Heroes of Might and Magic IV: Complete. "
-                               "GOG's English, German, French, Italian and Spanish installers work "
-                               "as they are; another language's needs the English heroes4.exe "
-                               "beside it.");
+      y = ui_.Paragraph(y, ui_.T(
+          "The game files are needed once ({1}). Use your GOG copy of Heroes of Might and Magic "
+          "IV: Complete. GOG's English, German, French, Italian and Spanish installers work as they "
+          "are; another language's needs the English heroes4.exe beside it.",
+          {Megabytes(ManifestBytes())}));
       y += ch;
       if (CanSignInToGog()) {
         ui_.AddButton(kGog, y, resume ? "Continue the GOG.com download"
@@ -883,10 +950,10 @@ class Installer {
       ui_.Color(150, 140, 120);
       y = ui_.Paragraph(y,
 #if defined(__ANDROID__)
-          "Installer files: setup_heroes_of_might_and_magic_4_complete_...exe and its -1.bin "
-          "(pick both, or adb push them to " + files_ + "). Or pick a .zip holding the game's "
-          "files (the mod's folder with h4mod.exe works too), or adb push a ready \"game\" folder "
-          "there."
+          ui_.T("Installer files: setup_heroes_of_might_and_magic_4_complete_...exe and its -1.bin "
+                "(pick both, or adb push them to {1}). Or pick a .zip holding the game's files (the "
+                "mod's folder with h4mod.exe works too), or adb push a ready \"game\" folder there.",
+                {files_})
 #elif defined(H4_SWITCH_APP)
           "Install the game on a computer from your GOG library (gog.com > Games > Heroes of "
           "Might and Magic IV: Complete), then copy its folder (the one with heroes4.exe) to the "
@@ -913,11 +980,11 @@ class Installer {
       }
     } else if (screen_ == Screen::Language) {
       ui_.Color(232, 220, 190);
-      y = ui_.Paragraph(y, "The game's language:");
+      y = ui_.Paragraph(y, ui_.T("The game's language:"));
       y += ch * 0.5f;
       ui_.Color(200, 190, 170);
-      y = ui_.Paragraph(y, "GOG's own versions. Translations from ReHoMM4-translations (Ukrainian and "
-                           "others) work with English only.");
+      y = ui_.Paragraph(y, ui_.T("GOG's own versions. Translations from ReHoMM4-translations "
+                                 "(Ukrainian and others) work with English only."));
       y += ch;
       for (size_t i = 0; i < gog_langs_.size(); i++) {
         ui_.AddButton(kLanguage0 + int(i), y, LanguageName(gog_langs_[i]), 26);
@@ -926,21 +993,21 @@ class Installer {
       ui_.AddButton(kBack, y + ch * 0.5f, "Back", 24);
     } else if (screen_ == Screen::Picking && picking_folder_) {
       ui_.Color(232, 220, 190);
-      y = ui_.Paragraph(y, "Pick the folder Heroes IV is installed in (with heroes4.exe).");
+      y = ui_.Paragraph(y, ui_.T("Pick the folder Heroes IV is installed in (with heroes4.exe)."));
       y += ch;
       y = Indeterminate(y);
     } else if (screen_ == Screen::Picking) {
       ui_.Color(232, 220, 190);
-      y = ui_.Paragraph(y, "Pick both installer files:");
+      y = ui_.Paragraph(y, ui_.T("Pick both installer files:"));
       y += ch * 0.5f;
       ui_.Color(200, 190, 170);
-      y = ui_.Paragraph(y, "setup_heroes_of_might_and_magic_4_complete_...exe\nand its ...-1.bin");
+      y = ui_.Paragraph(y, ui_.T("setup_heroes_of_might_and_magic_4_complete_...exe\nand its ...-1.bin"));
       y += ch;
       y = Indeterminate(y);
     } else if (screen_ == Screen::Busy) {
       const uint64_t total = task_->total, done = task_->done;
       ui_.Color(232, 220, 190);
-      y = ui_.Paragraph(y, task_->Phase());
+      y = ui_.Paragraph(y, ui_.T(task_->Phase().c_str()));
       y += ch;
       const float bw = ui_.safe.w * 0.8f, bx = ui_.safe.x + (ui_.safe.w - bw) / 2;
       SDL_FRect bar{bx, y, bw, ch * 2};
@@ -955,14 +1022,14 @@ class Installer {
         y = Indeterminate(y);  // no size yet: a block sliding to and fro
       }
       ui_.Color(200, 190, 170);
-      if (total) y = ui_.Paragraph(y, Megabytes(done) + " of " + Megabytes(total));
+      if (total) y = ui_.Paragraph(y, ui_.T("{1} of {2}", {Megabytes(done), Megabytes(total)}));
       y += ch;
       ui_.Color(150, 140, 120);
-      y = ui_.Paragraph(y, "Keep the app open until it finishes.");
+      y = ui_.Paragraph(y, ui_.T("Keep the app open until it finishes."));
       ui_.AddButton(kCancel, y + ch, task_->cancel ? "Stopping..." : "Cancel", 24);
     } else if (screen_ == Screen::Error) {
       ui_.Color(240, 150, 120);
-      y = ui_.Paragraph(y, error_);
+      y = ui_.Paragraph(y, ui_.T(error_.c_str()));
       ui_.AddButton(kBack, y + ch * 2, "Back", 24);
     }
     for (const auto& b : ui_.buttons) y = std::max(y, b.r.y + b.r.h);
@@ -1221,13 +1288,13 @@ std::string RunWithProgress(const std::string& title, const std::function<bool(T
     const float top = ui.safe.y + std::max(ch, (ui.safe.h - content_h) / 2);
     float y = top;
     ui.Color(232, 190, 96);
-    ui.Centered(y, "HEROES OF MIGHT AND MAGIC IV", 1.5f);
+    ui.Centered(y, ui.T("HEROES OF MIGHT AND MAGIC IV"), 1.5f);
     y += ch * 3.5f;
     ui.Color(232, 220, 190);
-    y = ui.Paragraph(y, title);
+    y = ui.Paragraph(y, ui.T(title.c_str()));
     y += ch * 0.5f;
     ui.Color(200, 190, 170);
-    y = ui.Paragraph(y, task.Phase());
+    y = ui.Paragraph(y, ui.T(task.Phase().c_str()));
     y += ch;
     const float bw = ui.safe.w * 0.8f, bx = ui.safe.x + (ui.safe.w - bw) / 2;
     SDL_FRect bar{bx, y, bw, ch * 2};
@@ -1241,7 +1308,7 @@ std::string RunWithProgress(const std::string& title, const std::function<bool(T
     }
     y += ch * 3.5f;
     ui.Color(200, 190, 170);
-    if (total) y = ui.Paragraph(y, Megabytes(done) + " of " + Megabytes(total));
+    if (total) y = ui.Paragraph(y, ui.T("{1} of {2}", {Megabytes(done), Megabytes(total)}));
     ui.AddButton(kCancel, y + ch, task.cancel ? "Stopping..." : "Cancel", 24);
     for (const auto& b : ui.buttons) y = std::max(y, b.r.y + b.r.h);
     content_h = y - top;

@@ -11,6 +11,7 @@
 #include "../random_map/font.h"
 #include "../random_map/locale.h"
 #include "../random_map_ui.h"
+#include "runtime/hle/kernel32_state.h"
 
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -42,10 +43,12 @@ struct UiFontFile {
 };
 #include "ui_fonts.inc"  // kUiFontFiles (h4/cmake/ui_fonts.cmake)
 
-// The app's fonts: the text's (regular, bold), then the symbols' (asked when the text's lack one).
-enum { kRegular, kBold, kSymbols, kSymbols2, kFonts };
-const char* const kNames[kFonts] = {"NotoSans-Regular", "NotoSans-Bold", "NotoSansSymbols-Subset",
-                                    "NotoSansSymbols2-Subset"};
+// The app's fonts: the text's (regular, bold), the CJK one (h4/fonts/NotoSansSC-Subset.ttf, for
+// words in Chinese/Japanese/Korean, which the Latin fonts lack), then the symbols' (asked when the
+// text's lack one).
+enum { kRegular, kBold, kCjk, kSymbols, kSymbols2, kFonts };
+const char* const kNames[kFonts] = {"NotoSans-Regular", "NotoSans-Bold", "NotoSansSC-Subset",
+                                    "NotoSansSymbols-Subset", "NotoSansSymbols2-Subset"};
 
 struct Glyph {
   int w = 0, h = 0, x = 0, y = 0;  // the bitmap and its offset from the pen (y: from the baseline)
@@ -72,9 +75,10 @@ Store& Fonts() {
   return *s;
 }
 
-// The font that has `c`: the text's own, else a symbols one, else the text's (its missing glyph).
+// The font that has `c`: the text's own, else the CJK one, else a symbols one, else the text's (its
+// missing glyph).
 int FontFor(Store& s, int text_font, uint32_t c) {
-  for (int f : {text_font, int(kSymbols), int(kSymbols2)})
+  for (int f : {text_font, int(kCjk), int(kSymbols), int(kSymbols2)})
     if (s.ok[f] && stbtt_FindGlyphIndex(&s.info[f], int(c))) return f;
   return text_font;
 }
@@ -126,7 +130,10 @@ bool Ascii(const std::string& s) {
 }  // namespace
 
 Writer::Writer(int size, const std::string& lang, bool bold) : bold_(bold) {
-  const random_map::Font* game = GameFont(size);
+  // The game's font is read from its data (a thread of its own, via HostPath): before the game is
+  // started (the installer, a launcher) there is no game_dir to resolve against, so the app's own
+  // fonts are used and the game's is not asked for.
+  const random_map::Font* game = recomp::HostPathsReady() ? GameFont(size) : nullptr;
   game_ = game;
   const std::string game_lang = GameLanguage();
   code_page_ = random_map::CodePage(game_lang.substr(0, game_lang.find('-')));

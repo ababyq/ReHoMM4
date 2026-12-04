@@ -6,6 +6,9 @@ own font where the interface's language fits the game's code page, and with thes
 
 - `NotoSans-Regular.ttf`, `NotoSans-Bold.ttf`: Noto Sans (notofonts/latin-greek-cyrillic),
   Latin, Greek and Cyrillic only;
+- `NotoSansSC-Subset.ttf`: the Chinese that `h4/ui_text/zh.json` uses, of Noto Sans SC
+  (notofonts.github.io). The game's own archive font is an 8-bit, 256 glyph font and has no
+  Chinese, so the app words that are Chinese are drawn from this one whatever the text font;
 - `NotoSansSymbols-Subset.ttf`: ← ↑ → ↓ ⚙ of Noto Sans Symbols;
 - `NotoSansSymbols2-Subset.ttf`: □ △ ▾ ○ ☁ ☐ ☑ ☕ ✕ of Noto Sans Symbols 2.
 
@@ -18,5 +21,10 @@ them with stb_truetype, h4/third_party/stb, which uses neither):
     (the same for NotoSans-Bold.ttf)
     pyftsubset NotoSansSymbols-Regular.ttf --no-hinting --layout-features='' --text='←↑→↓⚙'
     pyftsubset NotoSansSymbols2-Regular.ttf --no-hinting --layout-features='' --text='□△▾○☁☐☑☕✕'
+    pyftsubset NotoSansSC-Regular.ttf --no-hinting --layout-features='' --drop-tables+=GSUB,GPOS,GDEF,DSIG \\
+      --text-file=zh_chars.txt
+
+(`zh_chars.txt` is every character of `h4/ui_text/zh.json` plus ASCII and CJK punctuation;
+a new Chinese word can need a new subset.)
 
 A new language in another script: its letters added to the first two (their --unicodes).
