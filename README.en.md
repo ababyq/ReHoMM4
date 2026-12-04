@@ -72,15 +72,17 @@ be no Android version at all.
 ### 1. Install
 
 - Download the latest `reHoMM4-vX.Y.Z-android_arm64.apk` from
-  [Releases](https://github.com/ababyq/ReHoMM4/releases) (or from Baidu Netdisk; link to be
-  added);
+  [Releases](https://github.com/ababyq/ReHoMM4/releases) (the game data archive is on
+  [Baidu Netdisk](https://pan.baidu.com/s/14xvNJAJLXsd5gxjzU_MshQ?pwd=6666), code `6666`, see
+  the next section);
 - Allow installing from unknown sources (the APK is debug-signed).
 
 ### 2. The game data (about 1 GB, once)
 
 The data archive (`reHoMM4-data-eqmod.zip`, about 1.04 GB, ~1 GB unpacked):
 
-- **Baidu Netdisk**: link to be added (the share page carries the extraction code);
+- **Baidu Netdisk**: [reHoMM4-data-eqmod.zip](https://pan.baidu.com/s/14xvNJAJLXsd5gxjzU_MshQ?pwd=6666),
+  extraction code `6666` (about 1.04 GB; install it with "Import a data archive (.zip)");
 - or make a zip from your GOG copy plus the 东方卷轴 mod (see below).
 
 Once you have it, any of:
@@ -135,6 +137,11 @@ cd platforms/android
 
 The library sources are in `h4/`, the installer in `h4/src/install/`, the Chinese word list in
 `h4/ui_text/zh.json`, the embedded fonts in `h4/fonts/` — see the upstream documentation.
+
+## Feedback
+
+- Bugs and ideas: [GitHub Issues](https://github.com/ababyq/ReHoMM4/issues);
+- or add the author on QQ: **405434387**.
 
 ## Credits
 

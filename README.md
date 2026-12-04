@@ -67,14 +67,16 @@
 
 - 从 [Releases](https://github.com/ababyq/ReHoMM4/releases) 下载最新
   `reHoMM4-vX.Y.Z-android_arm64.apk`；
-- 或从百度网盘下载（链接待补充）；
+- 游戏数据包也在[百度网盘](https://pan.baidu.com/s/14xvNJAJLXsd5gxjzU_MshQ?pwd=6666)
+  （提取码 `6666`，见下一节）；
 - 安装时允许“未知来源”（APK 为 debug 签名，正式签名版本后续再提供）。
 
 ### 2. 准备游戏数据（约 1 GB，只需要装一次）
 
 数据包（`reHoMM4-data-eqmod.zip`，约 1.04 GB，解压后 1 GB）：
 
-- **百度网盘**：链接待补充（提取码见网盘分享页）；
+- **百度网盘**：[reHoMM4-data-eqmod.zip](https://pan.baidu.com/s/14xvNJAJLXsd5gxjzU_MshQ?pwd=6666)
+  提取码 `6666`（约 1.04 GB，下载后按下面的“导入 zip 压缩包”安装）；
 - 或自行用 GOG 版数据 + 东方卷轴模组制作 zip（详见下文）。
 
 拿到 zip 后任选一种方式安装：
@@ -127,6 +129,11 @@ cd platforms/android
 
 库源码在 `h4/`，安装器在 `h4/src/install/`，中文词表在 `h4/ui_text/zh.json`，
 内嵌字体在 `h4/fonts/`。详见上游文档。
+
+## 反馈与交流
+
+- 问题、建议请提 [GitHub Issues](https://github.com/ababyq/ReHoMM4/issues)；
+- 也可以加 QQ：**405434387**（作者本人，欢迎反馈游戏问题、模组兼容问题）。
 
 ## 致谢
 
