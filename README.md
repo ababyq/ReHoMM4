@@ -31,7 +31,7 @@
 
 ### 本仓库相对上游的改动
 
-上游 **v0.5.5** 之后的全部改动（本地提交 `c12d55e`，Android 方向）：
+上游 **v0.5.5** 之后的全部改动（Android 方向；本仓库在上游基础上新增的两个提交）：
 
 **安装与数据**
 - 首次安装引导新增 **「导入数据压缩包 (.zip)」**：在系统文件选择器里选一个游戏数据 zip
@@ -40,7 +40,7 @@
 - 安装器界面修复：菜单按钮点击、触摸/鼠标事件去重、选择器返回处理；适配手机横屏。
 
 **中文与模组**
-- **模组支持（EQmod / Equilibris 3.5 / 东方卷轴等）**：新增 `h4/src/mod_loader.*`，
+- **模组支持（EQmod / Equilibris 3.5 及以其为基础制作的 Mod）**：新增 `h4/src/mod_loader.*`，
   在模组启动前注入 `8bpp16.fon` 字体表（`0xAD5FFC` 单例表）、映射模组代码使用的固定地址内存区，
   并给 `lifter.manifest` 增加 60 个 EQmod 钩子入口，使模组在 PE 头尾注入的 133 处代码能正常执行。
 - 中文界面 / GBK 文本处理（菜单、面板、模组中文）。
@@ -68,7 +68,7 @@
 **设备要求**：Android 10 或更高，64 位（arm64），约 3 GB 空闲空间。
 
 1. 在 [Releases](https://github.com/ababyq/ReHoMM4/releases) 下载
-   `HeroesIV-0.6.0-android-arm64.apk`，允许「未知来源」后安装。
+   `reHoMM4-v0.6.0-android_arm64.apk`，允许「未知来源」后安装。
    （若之前装过其它签名的版本，需先卸载旧版再装。）
 2. 准备**你自己的**《英雄无敌 IV 完全版》游戏数据（GOG 购买版）——三选一：
    - **GOG 账号下载**：安装器里点「Sign in to GOG.com and download」，登录你自己的 GOG 账号下载；
@@ -79,7 +79,7 @@
      选 **「Import a data archive (.zip)」**。
 3. 等待解包完成（约 1 GB），自动进入游戏。
 4. 操作：
-   - 单指点击 = 左键；双指点击 = 右键；
+   - 单指点击 = 鼠标左键；双指轻点 = 鼠标右键（查看帮助/详情）；在缩放视图里双指拖动可平移/缩放画面；
    - 标题菜单右上角 **齿轮** = 设置，游戏中顶部中央也有设置与快捷入口；
    - 设置里可切换 触控板模式、跳过开场动画、缩放、渲染器、语言、同步存档等；
    - 多人：**多人游戏 → 主机 / 加入 → Direct TCP/IP**，同局域网内输入主机 IP。
@@ -147,7 +147,7 @@ There is no emulator and no Wine: `heroes4.exe` is translated ahead of time by
 [x86recomp](https://github.com/JTM-rootstorm/x86recomp), and graphics/sound run on SDL3
 (Vulkan on Android).
 
-### What this fork changed (on top of upstream v0.5.5, commit `c12d55e`)
+### What this fork changed (on top of upstream v0.5.5)
 
 **Install and data**
 - The first-start installer has a fourth path: **“Import a data archive (.zip)”** — pick a zip of
@@ -185,7 +185,7 @@ is still here — see the [upstream README](https://github.com/evilHazzarD/ReHoM
 
 Requirements: Android 10+, 64-bit (arm64), about 3 GB free space.
 
-1. Download `HeroesIV-0.6.0-android-arm64.apk` from
+1. Download `reHoMM4-v0.6.0-android_arm64.apk` from
    [Releases](https://github.com/ababyq/ReHoMM4/releases) and install it (allow unknown sources;
    if an app with a different signature was installed before, uninstall it first).
 2. Provide **your own** *Heroes of Might and Magic IV: Complete Edition* files (GOG):
@@ -239,7 +239,7 @@ keep LeoDeadware's copyright. The license does not cover the game itself.
 原生移植、圖形音效、安裝器、隨機地圖、多人遊戲與翻譯全部來自原作者 evilHazzarD 與貢獻者，
 **衷心感謝**。遊戲本體不在倉庫中，請使用你自己購買的 GOG 版《魔法門之英雄無敵 IV 完全版》。
 
-玩法：下載 `HeroesIV-0.6.0-android-arm64.apk` 安裝 → 首次啟動選擇 GOG 下載／GOG 安裝檔／
+玩法：下載 `reHoMM4-v0.6.0-android_arm64.apk` 安裝 → 首次啟動選擇 GOG 下載／GOG 安裝檔／
 既有資料夾／**匯入資料 zip** → 等待解包約 1 GB → 單指點擊＝左鍵、雙指點擊＝右鍵，
 標題畫面右上角齒輪＝設定（觸控板模式、跳過開場、縮放、渲染器、語言等）。
 多人：**多人遊戲 → 主機／加入 → Direct TCP/IP**（同一區域網路）。
