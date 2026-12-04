@@ -2,6 +2,24 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.2
+
+The update panel in the settings now describes this project's releases, not the upstream port's,
+and the freeze it used to cause is gone.
+
+**Fixed / 修复**
+
+- 打开设置里的「更新内容」不再卡住：版本说明改成按词换行并缓存，每次只取 5 条发布（此前取 30
+  条、每行反复重新测量，主线程会停几十秒，最后被看门狗判定卡死）。
+
+**Changed / 变更**
+
+- 「更新内容」和「检查更新」都改为本项目的发布（`ababyq/ReHoMM4`）：只显示本项目的更新说明，
+  下载的是本项目的 APK。上游的更新说明不再显示。
+- 设置里新增：请作者喝杯咖啡（Ko-fi）、上游项目（evilHazzarD/ReHoMM4，感谢上游作者）、作者
+  GitHub（`ababyq`）。
+- 「更新内容」底部保留「上游发布页」按钮，需要看上游更新时点它。
+
 ## 0.6.1
 
 A Chinese-interface release: the settings panel and the first-start installer are fully

@@ -371,13 +371,18 @@ void SetUpd(Upd u) {
   g_upd = u;
 }
 
+// Our fork's releases (What's new, the update check) and the upstream project's.
+const char* const kReleasesPage = "https://github.com/ababyq/ReHoMM4/releases";
+const char* const kUpstreamPage = "https://github.com/evilHazzarD/ReHoMM4";
+const char* const kCoffeePage = "https://ko-fi.com/hazzard";
+
 // The latest release on GitHub against this app's version (a thread).
 void CheckForUpdates() {
   std::thread([] {
     int status = 0;
     std::string body, error;
     h4::install::Json rel;
-    if (!h4::install::HttpGet("https://api.github.com/repos/evilHazzarD/ReHoMM4/releases/latest", "", &status,
+    if (!h4::install::HttpGet("https://api.github.com/repos/ababyq/ReHoMM4/releases/latest", "", &status,
                               &body, &error) ||
         status != 200 || !h4::install::Json::Parse(body, &rel) || rel["tag_name"].text().empty()) {
       std::fprintf(stderr, "h4: update check failed: %s (HTTP %d)\n", error.c_str(), status);
@@ -392,7 +397,7 @@ void CheckForUpdates() {
           n.compare(n.size() - kSuffix.size(), kSuffix.size(), kSuffix) == 0)
         url = rel["assets"][i]["browser_download_url"].text();
     std::string page = rel["html_url"].text();
-    if (page.empty()) page = "https://github.com/evilHazzarD/ReHoMM4/releases";
+    if (page.empty()) page = kReleasesPage;
     std::fprintf(stderr, "h4: update check: %s on GitHub, this is %s\n", tag.c_str(), H4_VERSION_STRING);
     std::lock_guard<std::mutex> l(g_mu);
     g_upd_tag = tag;
@@ -456,7 +461,7 @@ struct Release {
 std::vector<Release> g_newer;   // newer than this version, newest first (the update button)
 std::vector<Release> g_recent;  // the last 5, newest first (What's new?)
 int g_wn_page = 0;
-const char* const kReleasesPage = "https://github.com/evilHazzarD/ReHoMM4/releases";
+int g_wn_version = 0;  // (bumped when g_recent changes: the wrapped lines are made again)
 
 // The notes' Markdown as text: the downloads' table left out, **bold** and `code` plain, lists
 // with bullets, one empty line at most.
@@ -499,7 +504,7 @@ void FetchReleases() {
     int status = 0;
     std::string body, error;
     h4::install::Json list;
-    const bool ok = h4::install::HttpGet("https://api.github.com/repos/evilHazzarD/ReHoMM4/releases?per_page=30", "",
+    const bool ok = h4::install::HttpGet("https://api.github.com/repos/ababyq/ReHoMM4/releases?per_page=5", "",
                                          &status, &body, &error) &&
                     status == 200 && h4::install::Json::Parse(body, &list) && list.type == h4::install::Json::Array;
     std::vector<Release> newer, recent;
@@ -520,6 +525,7 @@ void FetchReleases() {
     std::lock_guard<std::mutex> l(g_mu);
     g_newer = newer;
     g_recent = recent;
+    ++g_wn_version;
     g_wn = ok ? kWnReady : kWnFailed;
   }).detach();
 }
@@ -741,8 +747,8 @@ void ShowFolders() {
 }
 #endif
 
-// What's new: the last 5 releases' notes with their dates, newest first (this version's marked), in pages as tall as the frame lets them
-// be (← →); Go to releases (the browser), Close.
+// What's new: our last 5 releases' notes with their dates, newest first (this version's marked), in pages as tall as the frame lets them
+// be (← →); Upstream releases (the browser), Go to releases (ours), Close.
 void ShowWhatsNew() {
   FetchReleases();
   g_wn_page = 0;
@@ -754,6 +760,7 @@ void ShowWhatsNew() {
     ui.Title(ui.T("What's new?"));
     std::vector<std::pair<std::string, std::function<void()>>> bottom;
 #if !defined(H4_SWITCH_APP)  // (no browser there)
+    bottom.push_back({ui.T("Upstream releases"), [] { h4::native::OpenUrl(std::string(kUpstreamPage) + "/releases"); }});
     bottom.push_back({ui.T("Go to releases"), [] { h4::native::OpenUrl(kReleasesPage); }});
 #endif
     bottom.push_back({ui.T("Close"), [] { ShowSettings(); }});
@@ -767,41 +774,67 @@ void ShowWhatsNew() {
       ui.Buttons(bottom);
       return;
     }
-    // The lines: each release's heading ("\x01" in front), then its notes wrapped at spaces (a
-    // list item's next lines under its text).
-    std::vector<std::string> lines;
+    // The lines: each release's heading (\x01 in front), then its notes wrapped at spaces (a
+    // list item's next lines under its text). Wrapped once per width and data: the panel is built
+    // twice per change (measured, then drawn), and the notes are tens of KB, so the old
+    // prefix-measuring loop took minutes.
+    static std::vector<std::string> wrapped;
+    static int wrapped_width = -1, wrapped_version = -1;
     const int width = ui.right() - ui.left();
-    for (const Release& r : shown) {
-      if (!lines.empty()) lines.push_back("");
-      lines.push_back("\x01ReHoMM4 " + r.tag + (r.date.empty() ? "" : "  (" + r.date + ")") +
-                      (Newer(r.tag, H4_VERSION_STRING) || Newer(H4_VERSION_STRING, r.tag) ? "" : "  " + std::string(ui.T("(your version)"))));
-      size_t i = 0;
-      while (i <= r.text.size()) {
-        size_t j = r.text.find('\n', i);
-        if (j == std::string::npos) j = r.text.size();
-        std::string rest = r.text.substr(i, j - i);
-        i = j + 1;
-        const size_t lead = std::min(rest.find_first_not_of(' '), rest.size());
-        const size_t mark = rest.find(' ', lead);  // after "•" or "–"
-        const bool item = rest.compare(lead, 3, "•") == 0 || rest.compare(lead, 3, "–") == 0;
-        const std::string pad(item && mark != std::string::npos ? mark + 1 + lead : 0, ' ');
-        if (rest.empty()) lines.push_back("");
-        while (!rest.empty()) {
-          size_t cut = rest.size();
-          if (ui.TextWidth(rest) > width) {
-            cut = std::string::npos;
-            for (size_t at = rest.find(' ', lead + 1); at != std::string::npos; at = rest.find(' ', at + 1)) {
-              if (ui.TextWidth(rest.substr(0, at)) > width) break;
-              cut = at;
-            }
-            if (cut == std::string::npos) cut = rest.find(' ', lead + 1);
-            if (cut == std::string::npos) cut = rest.size();
+    if (wrapped_width != width || wrapped_version != g_wn_version) {
+      wrapped_width = width;
+      wrapped_version = g_wn_version;
+      wrapped.clear();
+      const auto wrap = [&](const std::string& text, const std::string& pad) {
+        int w = pad.empty() ? 0 : ui.TextWidth(pad);
+        std::string cur = pad;
+        bool any = false;
+        for (size_t i = 0; i < text.size() && wrapped.size() < 4000;) {
+          size_t j = text.find(' ', i);
+          if (j == std::string::npos) j = text.size();
+          const std::string word = text.substr(i, j - i);
+          i = j + 1;
+          if (word.empty()) continue;
+          const int space = any ? ui.TextWidth(" ") : 0;
+          const int ww = ui.TextWidth(word);
+          if (any && w + space + ww > width) {
+            wrapped.push_back(cur);
+            cur = pad;
+            w = pad.empty() ? 0 : ui.TextWidth(pad);
+            any = false;
           }
-          lines.push_back(rest.substr(0, cut));
-          rest = cut < rest.size() ? pad + rest.substr(cut + 1) : "";
+          if (any) {
+            cur += ' ';
+            w += space;
+          }
+          cur += word;
+          w += ww;
+          any = true;
+        }
+        if (any) wrapped.push_back(cur);
+      };
+      for (const Release& r : shown) {
+        if (!wrapped.empty()) wrapped.push_back("");
+        wrapped.push_back("\x01ReHoMM4 " + r.tag + (r.date.empty() ? "" : "  (" + r.date + ")") +
+                          (Newer(r.tag, H4_VERSION_STRING) || Newer(H4_VERSION_STRING, r.tag)
+                               ? ""
+                               : "  " + std::string(ui.T("(your version)"))));
+        size_t i = 0;
+        while (i <= r.text.size()) {
+          size_t j = r.text.find('\n', i);
+          if (j == std::string::npos) j = r.text.size();
+          const std::string rest = r.text.substr(i, j - i);
+          i = j + 1;
+          const size_t lead = std::min(rest.find_first_not_of(' '), rest.size());
+          const size_t mark = rest.find(' ', lead);  // after the bullet
+          const bool item = rest.compare(lead, 3, "\u2022") == 0 || rest.compare(lead, 3, "\u2013") == 0;
+          const std::string pad(item && mark != std::string::npos ? mark + 1 + lead : 0, ' ');
+          if (lead == std::string::npos) wrapped.push_back("");
+          else wrap(rest, pad);
         }
       }
     }
+    const std::vector<std::string>& lines = wrapped;
     const int lh = ui.LineHeight() + 2;
     const int per = std::max(6, (fh - 40 - ui.y - 70) / lh);
     const int pages = std::max(1, int((lines.size() + size_t(per) - 1) / size_t(per)));
@@ -899,6 +932,17 @@ void ShowSettings() {
       g_wn_shown = g_wn;
     }
 #endif
+    // This project's own pages: the release notes and the download are ours, the credit and the
+    // thanks are the upstream author's (a Chinese localization and data bundle of his port).
+    ui.Paragraph(ui.T("A Chinese localization and data bundle of the ReHoMM4 port by evilHazzarD."));
+    {
+      std::vector<std::pair<std::string, std::function<void()>>> links = {
+          {ui.T("Support the author on Ko-fi"), [] { h4::native::OpenUrl(kCoffeePage); }},
+          {ui.T("Upstream project"), [] { h4::native::OpenUrl(kUpstreamPage); }},
+          {ui.T("Author's GitHub"), [] { h4::native::OpenUrl("https://github.com/ababyq"); }},
+      };
+      ui.InfoButtons("", links);
+    }
     if (!g_saved.empty()) {
       const std::vector<h4::LanguageInfo> all = h4::Languages();
       std::vector<std::string> names;
