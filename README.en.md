@@ -1,6 +1,6 @@
 # ReHoMM4 for Android · Heroes of Might and Magic IV, recompiled
 
-[简体中文](README.md) | **English** | [繁體中文](README.zh-TW.md)
+[简体中文](README.md) | **English**
 
 ![Title menu](docs/screenshots/title-menu.jpg)
 

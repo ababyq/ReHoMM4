@@ -1,6 +1,6 @@
 # ReHoMM4 手机版 · 英雄无敌 IV 安卓重编译移植
 
-**简体中文** | [English](README.en.md) | [繁體中文](README.zh-TW.md)
+**简体中文** | [English](README.en.md)
 
 ![标题菜单](docs/screenshots/title-menu.jpg)
 

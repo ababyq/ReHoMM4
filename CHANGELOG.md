@@ -15,7 +15,7 @@ localized, and the installer no longer crashes when the data has not been instal
 - **Chinese first-start installer**: every title, button, hint and progress line is translated,
   drawn with the same CJK font.
 - The installer's data-need line now shows the size once (e.g. `(1014 MB)`).
-- The READMEs (Chinese / English / Traditional Chinese) gained screenshots, a section thanking the
+- The READMEs (Chinese / English) gained screenshots, a section thanking the
   mod's authors (东方卷轴 by DarkRain, Equilibris / EQmod 3.5 by Delai and the EQ team) and a
   description of the data archive.
 
