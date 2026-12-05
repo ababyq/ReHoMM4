@@ -2,6 +2,17 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.4
+
+The 0.6.3 APK was built with a stale version string, so it kept offering 0.6.3 as an update to
+itself. This release is that build with the version it says it is.
+
+**Fixed / 修复**
+
+- 0.6.3 的安装包编译进的是旧版本号（0.6.2），装好 0.6.3 后「检查更新」仍提示有新版本；现在安装包
+  报告的版本与发布版本一致，更新检查不再自指。
+- 构建系统在 `VERSION` 变化时会重新 configure，以后的版本号不会再滞后于实际构建。
+
 ## 0.6.3
 
 The settings button no longer disappears behind the random-map button, the random-map panel speaks
