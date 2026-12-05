@@ -2,6 +2,10 @@
 cmake_minimum_required(VERSION 3.25)
 project(h4_recomp LANGUAGES C CXX)
 # The release version (../VERSION) and its build number (as platforms/env.sh: 0.1 -> 100).
+# (Also re-configure when it changes: file(STRINGS) would otherwise keep the version it read first,
+# and a build with a bumped VERSION would still call itself the old one — the update check then
+# offers the release it is already running.)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" H4_VERSION LIMIT_COUNT 1)
 string(STRIP "${H4_VERSION}" H4_VERSION)
 string(REGEX MATCH "^([0-9]+)\\.([0-9]+)(\\.([0-9]+))?$" _h4_v "${H4_VERSION}")
