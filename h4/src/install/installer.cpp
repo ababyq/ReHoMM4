@@ -916,7 +916,7 @@ class Installer {
 
   void ShowError(const std::string& e) {
     fprintf(stderr, "installer: %s\n", e.c_str());
-    error_ = e;
+    error_ = ui_.T(e.c_str());  // our sentence, in the interface's language (ui_text.h)
     screen_ = Screen::Error;
   }
 
@@ -1164,7 +1164,13 @@ class Installer {
 }  // namespace
 
 std::string RunInstaller(const std::string& files_dir, const std::string& autostart) {
-  if (IsDirectory(files_dir + "/game")) return files_dir + "/game";
+  // A half unpacked game/ (an import that failed) is not the game: the installer is offered again,
+  // and importing removes that folder first (StartZipImport's RemoveTree).
+  const std::filesystem::path game = std::filesystem::path(files_dir) / "game";
+  std::error_code ec;
+  const bool has_exe = std::filesystem::exists(game / "h4mod.exe", ec) ||
+                       std::filesystem::exists(game / "heroes4.exe", ec);
+  if (IsDirectory(files_dir + "/game") && has_exe) return files_dir + "/game";
   Installer in(files_dir, autostart);
   return in.Run();
 }

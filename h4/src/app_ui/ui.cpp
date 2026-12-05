@@ -5,9 +5,15 @@
 #include <cmath>
 #include <cstdio>
 
+#include <SDL3/SDL.h>
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
+
 #include "../random_map/art.h"
 #include "../random_map_ui.h"
 #include "../ui_text.h"
+#include "runtime/gfx/device.h"
 
 namespace h4::app_ui {
 namespace art = random_map::art;
@@ -15,6 +21,70 @@ namespace art = random_map::art;
 namespace {
 
 const GameDialogArt* Art() { return DialogArt(); }
+
+#if defined(__ANDROID__)
+// The screen's density in dots per inch (160 is Android's "mdpi").
+float ScreenDpi() {
+  JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+  if (!env || !activity) return 0;
+  jclass act_cls = env->GetObjectClass(activity);
+  jmethodID get_res = act_cls ? env->GetMethodID(act_cls, "getResources", "()Landroid/content/res/Resources;") : nullptr;
+  jobject res = get_res ? env->CallObjectMethod(activity, get_res) : nullptr;
+  jclass res_cls = res ? env->GetObjectClass(res) : nullptr;
+  jmethodID get_dm = res_cls ? env->GetMethodID(res_cls, "getDisplayMetrics", "()Landroid/util/DisplayMetrics;") : nullptr;
+  jobject dm = get_dm ? env->CallObjectMethod(res, get_dm) : nullptr;
+  jclass dm_cls = dm ? env->GetObjectClass(dm) : nullptr;
+  jfieldID dpi = dm_cls ? env->GetFieldID(dm_cls, "densityDpi", "I") : nullptr;
+  const float dpi_value = dpi ? float(env->GetIntField(dm, dpi)) : 0;
+  if (dm_cls) env->DeleteLocalRef(dm_cls);
+  if (dm) env->DeleteLocalRef(dm);
+  if (res_cls) env->DeleteLocalRef(res_cls);
+  if (res) env->DeleteLocalRef(res);
+  if (act_cls) env->DeleteLocalRef(act_cls);
+  return dpi_value;
+}
+#endif
+
+// The window the game is shown in (the first one that is not hidden).
+SDL_Window* GameWindow() {
+  int n = 0;
+  SDL_Window** ws = SDL_GetWindows(&n);
+  SDL_Window* w = nullptr;
+  for (int i = 0; i < n; ++i)
+    if (!(SDL_GetWindowFlags(ws[i]) & SDL_WINDOW_HIDDEN)) {
+      w = ws[i];
+      break;
+    }
+  if (!w && n > 0) w = ws[0];
+  SDL_free(ws);
+  return w ? w : SDL_GetKeyboardFocus();
+}
+
+// The panels' percent: a line of their text as tall in millimetres as on a tablet. False before
+// the game has a frame (the size of the window and of the frame are what it is worked out from).
+bool PercentOfScreen(int* percent) {
+#if defined(__ANDROID__)
+  SDL_Window* w = GameWindow();
+  if (!w) return false;
+  int pw = 0, ph = 0;
+  SDL_GetWindowSizeInPixels(w, &pw, &ph);
+  const recomp::gfx::Presentation p = recomp::gfx::LastPresentation();
+  const float dpi = ScreenDpi();
+  if (pw <= 0 || ph <= 0 || p.src_w <= 0 || dpi <= 0) return false;
+  // A design pixel on the screen: the frame's to the window's, then the screen's density.
+  const float px_per_frame = float(pw) / float(p.src_w);
+  const float mm = 16.0f * px_per_frame * 25.4f / dpi;  // a line of the panels' 16 pixel text
+  *percent = int(std::lround(2.4f / mm * 100));          // about 2.4 mm tall: 100 on a tablet
+  *percent = std::clamp(*percent, 100, 200);
+  std::fprintf(stderr, "h4: panels at %d%% (%dx%d window, %dx%d frame, %.0f dpi)\n", *percent, pw, ph, p.src_w,
+               p.src_h, dpi);
+  return true;
+#else
+  (void)percent;
+  return false;  // the desktop's windows are large enough
+#endif
+}
 
 // A line `t` pixels thick from (x0, y0) to (x1, y1), smooth edges.
 void Line(std::vector<uint32_t>& px, int w, int h, float x0, float y0, float x1, float y1, float t, uint32_t c) {
@@ -38,15 +108,23 @@ void Line(std::vector<uint32_t>& px, int w, int h, float x0, float y0, float x1,
 
 }  // namespace
 
+int UiPercent() {
+  static int percent = 100;
+  static bool known = false;
+  if (!known) known = PercentOfScreen(&percent);
+  return percent;
+}
+
 Ui::Ui(int w, int h, std::vector<uint32_t>* px, const std::string& lang, std::string* open)
-    : w_(w), h_(h), px_(px), lang_(lang), open_(open) {}
+    : percent_(UiPercent()), w_(S(w)), h_(h), px_(px), lang_(lang), open_(open) {}
 
 const char* Ui::T(const char* english) const { return TrIn(lang_, english); }
 
 const Writer& Ui::W(int size) const {
+  const int px = S(size);
   for (auto& [s, w] : writers_)
-    if (s == size) return *w;
-  writers_.emplace_back(size, std::make_unique<Writer>(size, lang_, size >= 20));
+    if (s == px) return *w;
+  writers_.emplace_back(px, std::make_unique<Writer>(px, lang_, size >= 20));
   return *writers_.back().second;
 }
 
@@ -82,7 +160,7 @@ void Ui::Arrow(int cx, int cy, uint32_t c) const {
 
 void Ui::Title(const std::string& t) {
   Text((w_ - TextWidth(t, 24)) / 2, y, t, art::kGold, 24);
-  y += LineHeight(24) + 8;
+  y += LineHeight(24) + S(8);
   bottom_ = std::max(bottom_, y);
 }
 
@@ -90,56 +168,56 @@ void Ui::Paragraph(const std::string& t, bool centred, uint32_t ink) {
   const int lh = LineHeight();
   for (const std::string& line : W(16).Wrap(t, right() - left())) {
     Text(centred ? (w_ - TextWidth(line)) / 2 : left(), y, line, ink ? ink : art::kInk);
-    y += lh + 2;
+    y += lh + S(2);
   }
-  y += 4;
+  y += S(4);
   bottom_ = std::max(bottom_, y);
 }
 
 void Ui::Box(int x0, int y0, int x1, int y1, const std::string& t, bool arrow, std::function<void(bool)> click) {
   const bool lit = false;
   Plate(x0, y0, x1, y1, lit);
-  const int a = arrow ? 22 : 0;
+  const int a = arrow ? S(22) : 0;
   if (arrow) Frame(x1 - a, y0, x1, y1, art::kEdge), Arrow(x1 - a / 2, (y0 + y1) / 2, art::kInk);
   std::string v = t;
-  while (v.size() > 1 && TextWidth(v) > x1 - x0 - a - 14) {  // (cut at a whole UTF-8 character)
+  while (v.size() > 1 && TextWidth(v) > x1 - x0 - a - S(14)) {  // (cut at a whole UTF-8 character)
     v.pop_back();
     while (!v.empty() && (uint8_t(v.back()) & 0xC0) == 0x80) v.pop_back();
   }
-  Text(x0 + 8, y0 + (y1 - y0 - LineHeight()) / 2, v, art::kInk);
+  Text(x0 + S(8), y0 + (y1 - y0 - LineHeight()) / 2, v, art::kInk);
   hits_.push_back({x0, y0, x1, y1, [click](int, bool right) { click(right); }});
 }
 
 void Ui::Dropdown(const std::string& id, const std::string& label, const std::vector<std::string>& names, int selected,
                   std::function<void(int)> pick) {
-  const int lh = LineHeight(), rh = lh + 10;
-  int bw = 160;
-  for (const std::string& n : names) bw = std::max(bw, TextWidth(n) + 44);
+  const int lh = LineHeight(), rh = lh + S(10);
+  int bw = S(160);
+  for (const std::string& n : names) bw = std::max(bw, TextWidth(n) + S(44));
   bw = std::min(bw, (right() - left()) * 3 / 5);
   const int x1 = right(), x0 = x1 - bw, y0 = y, y1 = y + rh;
   const bool open = open_ && *open_ == id;
   Text(left(), y0 + (rh - lh) / 2, label, art::kInk);
   Plate(x0, y0, x1, y1, open);
-  constexpr int a = 22;
+  const int a = S(22);
   Frame(x1 - a, y0, x1, y1, open ? art::kGold : art::kEdge);
   Arrow(x1 - a / 2, (y0 + y1) / 2, open ? art::kGold : art::kInk);
   if (selected >= 0 && size_t(selected) < names.size()) {
     std::string v = names[size_t(selected)];
-    while (v.size() > 1 && TextWidth(v) > bw - a - 14) {
+    while (v.size() > 1 && TextWidth(v) > bw - a - S(14)) {
       v.pop_back();
       while (!v.empty() && (uint8_t(v.back()) & 0xC0) == 0x80) v.pop_back();
     }
-    Text(x0 + 8, y0 + (rh - lh) / 2, v, open ? art::kGold : art::kInk);
+    Text(x0 + S(8), y0 + (rh - lh) / 2, v, open ? art::kGold : art::kInk);
   }
   std::string* open_id = open_;
   hits_.push_back({x0, y0, x1, y1, [open_id, id](int, bool) {
                      if (open_id) *open_id = *open_id == id ? "" : id;
                    }});
   if (open) {  // its list under it, over what follows
-    const int ih = lh + 6, ly0 = y1, ly1 = y1 + int(names.size()) * ih + 6;
+    const int ih = lh + S(6), ly0 = y1, ly1 = y1 + int(names.size()) * ih + S(6);
     bottom_ = std::max(bottom_, ly1);
     for (size_t i = 0; i < names.size(); ++i) {
-      const int iy = ly0 + 3 + int(i) * ih;
+      const int iy = ly0 + S(3) + int(i) * ih;
       hits_.push_back({x0, iy, x1, iy + ih, [open_id, pick, i](int, bool) {
                          if (open_id) open_id->clear();
                          pick(int(i));
@@ -150,59 +228,62 @@ void Ui::Dropdown(const std::string& id, const std::string& label, const std::ve
       Fill(x0, ly0, x1, ly1, art::kList);
       Frame(x0, ly0, x1, ly1, art::kEdge);
       for (size_t i = 0; i < names.size(); ++i) {
-        const int iy = ly0 + 3 + int(i) * ih;
+        const int iy = ly0 + S(3) + int(i) * ih;
         const bool chosen = int(i) == selected;
-        if (chosen) Fill(x0 + 3, iy, x1 - 3, iy + ih - 1, art::kLit), Frame(x0 + 3, iy, x1 - 3, iy + ih - 1, art::kGold);
-        Text(x0 + 10, iy + (ih - lh) / 2, names[i], chosen ? art::kGold : art::kInk);
+        if (chosen)
+          Fill(x0 + S(3), iy, x1 - S(3), iy + ih - 1, art::kLit), Frame(x0 + S(3), iy, x1 - S(3), iy + ih - 1, art::kGold);
+        Text(x0 + S(10), iy + (ih - lh) / 2, names[i], chosen ? art::kGold : art::kInk);
       }
     });
   }
-  y = y1 + 6;
+  y = y1 + S(6);
   bottom_ = std::max(bottom_, y);
 }
 
 void Ui::Value(const std::string& label, const std::string& value) {
-  const int lh = LineHeight(), rh = lh + 10;
+  const int lh = LineHeight(), rh = lh + S(10);
   Text(left(), y + (rh - lh) / 2, label, art::kInk);
   Text(right() - TextWidth(value), y + (rh - lh) / 2, value, art::kInk);
-  y += rh + 6;
+  y += rh + S(6);
   bottom_ = std::max(bottom_, y);
 }
 
 void Ui::Check(const std::string& label, bool on, std::function<void()> toggle, std::function<void()> help) {
-  const int lh = LineHeight(), qs = lh + 6, lines_w = right() - left() - 26 - (help ? qs + 8 : 0);
+  const int lh = LineHeight(), qs = lh + S(6), lines_w = right() - left() - S(26) - (help ? qs + S(8) : 0);
   const std::vector<std::string> lines = W(16).Wrap(label, lines_w);
-  const int rh = std::max(lh + 6, int(lines.size()) * (lh + 2) + 4);
-  const int bs = 15, bx = left(), by = y + (lh + 6 - bs) / 2;
+  const int rh = std::max(lh + S(6), int(lines.size()) * (lh + S(2)) + S(4));
+  const int bs = S(15), bx = left(), by = y + (lh + S(6) - bs) / 2;
   Fill(bx, by, bx + bs, by + bs, art::kField);
   Frame(bx, by, bx + bs, by + bs, art::kEdge);
   if (on && px_) {
-    Line(*px_, w_, h_, float(bx) + 3.5f, float(by) + 7.5f, float(bx) + 6.5f, float(by) + 11.0f, 2.2f, art::kInk);
-    Line(*px_, w_, h_, float(bx) + 6.5f, float(by) + 11.0f, float(bx) + 12.0f, float(by) + 3.5f, 2.2f, art::kInk);
+    Line(*px_, w_, h_, float(bx) + Sf(3.5f), float(by) + Sf(7.5f), float(bx) + Sf(6.5f), float(by) + Sf(11.0f),
+         Sf(2.2f), art::kInk);
+    Line(*px_, w_, h_, float(bx) + Sf(6.5f), float(by) + Sf(11.0f), float(bx) + Sf(12.0f), float(by) + Sf(3.5f),
+         Sf(2.2f), art::kInk);
   }
-  int ly = y + 3;
+  int ly = y + S(3);
   for (const std::string& l : lines) {
-    Text(bx + bs + 10, ly, l, art::kInk);
-    ly += lh + 2;
+    Text(bx + bs + S(10), ly, l, art::kInk);
+    ly += lh + S(2);
   }
   hits_.push_back({left(), y, right(), y + rh, [toggle](int, bool right) {
                      if (!right) toggle();
                    }});
   if (help) {  // after the last line's text (taken before the row: the later hit wins)
-    const int qx = bx + bs + 10 + (lines.empty() ? 0 : TextWidth(lines.back())) + 8;
-    const int qy = ly - (lh + 2) - 3;
+    const int qx = bx + bs + S(10) + (lines.empty() ? 0 : TextWidth(lines.back())) + S(8);
+    const int qy = ly - (lh + S(2)) - S(3);
     Plate(qx, qy, qx + qs, qy + qs, false);
     Text(qx + (qs - TextWidth("?")) / 2, qy + (qs - lh) / 2, "?", art::kInk);
     hits_.push_back({qx, qy, qx + qs, qy + qs, [help](int, bool right) {
                        if (!right) help();
                      }});
   }
-  y += rh + 4;
+  y += rh + S(4);
   bottom_ = std::max(bottom_, y);
 }
 
 void Ui::LabelButton(const std::string& label, const std::string& button, std::function<void()> click) {
-  const int lh = LineHeight(), rh = lh + 10, bw = std::max(90, TextWidth(button) + 28);
+  const int lh = LineHeight(), rh = lh + S(10), bw = std::max(S(90), TextWidth(button) + S(28));
   Text(left(), y + (rh - lh) / 2, label, art::kInk);
   const int x1 = right(), x0 = x1 - bw;
   Plate(x0, y, x1, y + rh, false);
@@ -210,7 +291,7 @@ void Ui::LabelButton(const std::string& label, const std::string& button, std::f
   hits_.push_back({x0, y, x1, y + rh, [click](int, bool right) {
                      if (!right) click();
                    }});
-  y += rh + 6;
+  y += rh + S(6);
   bottom_ = std::max(bottom_, y);
 }
 
@@ -220,12 +301,12 @@ void Ui::InfoButton(const std::string& info, const std::string& button, std::fun
 
 void Ui::InfoButtons(const std::string& info, const std::vector<std::pair<std::string, std::function<void()>>>& buttons,
                      int marked) {
-  const int lh = LineHeight(), rh = lh + 10;
-  constexpr int gap = 8;
+  const int lh = LineHeight(), rh = lh + S(10);
+  const int gap = S(8);
   std::vector<int> widths;
   int total = 0;
   for (const auto& b : buttons) {
-    widths.push_back(std::max(90, TextWidth(b.first) + 28));
+    widths.push_back(std::max(S(90), TextWidth(b.first) + S(28)));
     total += widths.back() + (widths.size() > 1 ? gap : 0);
   }
   if (!info.empty()) Text(left(), y + (rh - lh) / 2, info, art::kDim);
@@ -241,27 +322,29 @@ void Ui::InfoButtons(const std::string& info, const std::vector<std::pair<std::s
                      }});
     x0 = x1 + gap;
   }
-  y += rh + 6;
+  y += rh + S(6);
   bottom_ = std::max(bottom_, y);
 }
 
 void Ui::Buttons(const std::vector<std::pair<std::string, std::function<void()>>>& buttons) {
   const GameDialogArt* a = Art();
   const random_map::Image* up = a ? a->button_up : nullptr;
-  const bool game = up && up->w > 0 && up->h > 0;
-  const int bh = game ? up->h : LineHeight(20) + 14;
-  constexpr int gap = 10;
+  // The game's button art at the panels' own size; larger panels write the labels on plates their
+  // height (the art would be small beside them).
+  const bool game = up && up->w > 0 && up->h > 0 && percent_ == 100;
+  const int bh = game ? up->h : LineHeight(20) + S(14);
+  const int gap = S(10);
   std::vector<int> widths;
-  for (const auto& b : buttons) widths.push_back(std::max(game ? up->w : 110, TextWidth(b.first, 20) + 44));
+  for (const auto& b : buttons) widths.push_back(std::max(game ? up->w : S(110), TextWidth(b.first, 20) + S(44)));
   // In rows as wide as the panel lets them (each row centred).
-  const int room = right() - left() + 2 * kPad;
+  const int room = right() - left() + 2 * S(kPad);
   for (size_t first = 0; first < buttons.size();) {
     size_t end = first;
     int total = 0;
     while (end < buttons.size() && (end == first || total + gap + widths[end] <= room))
       total += widths[end] + (end > first ? gap : 0), ++end;
     int x = (w_ - total) / 2;
-    if (first > 0) y += bh + 6;
+    if (first > 0) y += bh + S(6);
     for (size_t i = first; i < end; ++i) {
       const int bw = widths[i];
       if (px_) {
@@ -278,28 +361,28 @@ void Ui::Buttons(const std::vector<std::pair<std::string, std::function<void()>>
     }
     first = end;
   }
-  y += bh + 8;
+  y += bh + S(8);
   bottom_ = std::max(bottom_, y);
 }
 
 void Ui::Slider(const std::string& label, float value, float lo, float hi, std::function<void(float)> set) {
-  const int lh = LineHeight(), rh = lh + 10;
-  const int lw = std::min(260, (right() - left()) / 2);
-  const int x0 = left() + lw + 10, x1 = right() - 56;
+  const int lh = LineHeight(), rh = lh + S(10);
+  const int lw = std::min(S(260), (right() - left()) / 2);
+  const int x0 = left() + lw + S(10), x1 = right() - S(56);
   Text(left(), y + (rh - lh) / 2, label, art::kInk);
   const float f = std::clamp((value - lo) / (hi - lo), 0.0f, 1.0f);
   const int kx = x0 + int(f * float(x1 - x0)), cy = y + rh / 2;
-  Fill(x0, cy - 2, x1, cy + 2, art::kPlateDim);
-  Frame(x0, cy - 2, x1, cy + 2, art::kEdge);
-  Fill(x0 + 1, cy - 1, kx, cy + 1, art::kLit);
-  Plate(kx - 6, y + 2, kx + 6, y + rh - 2, false);
+  Fill(x0, cy - S(2), x1, cy + S(2), art::kPlateDim);
+  Frame(x0, cy - S(2), x1, cy + S(2), art::kEdge);
+  Fill(x0 + 1, cy - S(1), kx, cy + S(1), art::kLit);
+  Plate(kx - S(6), y + S(2), kx + S(6), y + rh - S(2), false);
   const std::string pct = std::to_string(int(std::lround(value * 100))) + "%";
   Text(right() - TextWidth(pct), y + (rh - lh) / 2, pct, art::kInk);
   hits_.push_back({x0 - 10, y, x1 + 10, y + rh, [set, x0, x1, lo, hi](int x, bool right) {
                      if (!right) set(lo + std::clamp(float(x - x0) / float(x1 - x0), 0.0f, 1.0f) * (hi - lo));
                    },
                    true});
-  y += rh + 6;
+  y += rh + S(6);
   bottom_ = std::max(bottom_, y);
 }
 
@@ -310,14 +393,16 @@ void Ui::Anywhere(std::function<void()> click) {
 }
 
 void Ui::Close(std::function<void()> close) {
-  constexpr int s = 22;
-  const int x0 = w_ - kBorder - s - 4, y0 = kBorder + 4;
+  const int s = S(22);
+  const int x0 = w_ - S(kBorder) - s - S(4), y0 = S(kBorder) + S(4);
   Plate(x0, y0, x0 + s, y0 + s, false);
   if (px_) {
-    Line(*px_, w_, h_, float(x0) + 6.5f, float(y0) + 6.5f, float(x0 + s) - 6.5f, float(y0 + s) - 6.5f, 2.2f, art::kInk);
-    Line(*px_, w_, h_, float(x0 + s) - 6.5f, float(y0) + 6.5f, float(x0) + 6.5f, float(y0 + s) - 6.5f, 2.2f, art::kInk);
+    Line(*px_, w_, h_, float(x0) + Sf(6.5f), float(y0) + Sf(6.5f), float(x0 + s) - Sf(6.5f), float(y0 + s) - Sf(6.5f),
+         Sf(2.2f), art::kInk);
+    Line(*px_, w_, h_, float(x0 + s) - Sf(6.5f), float(y0) + Sf(6.5f), float(x0) + Sf(6.5f), float(y0 + s) - Sf(6.5f),
+         Sf(2.2f), art::kInk);
   }
-  hits_.push_back({x0 - 4, y0 - 4, x0 + s + 4, y0 + s + 4, [close](int, bool right) {
+  hits_.push_back({x0 - S(4), y0 - S(4), x0 + s + S(4), y0 + s + S(4), [close](int, bool right) {
                      if (!right) close();
                    }});
 }
@@ -339,18 +424,18 @@ const Picture& Panel::Draw() {
   int h;
   {
     Ui m(w_, 0, nullptr, lang_, &open_);
-    m.y = Ui::kBorder + 10;
+    m.y = m.S(Ui::kBorder) + m.S(10);
     build_(m);
-    h = std::max(m.y, m.bottom_) + Ui::kBorder + 4;
-    base_h_ = m.y + Ui::kBorder + 4;
+    h = std::max(m.y, m.bottom_) + m.S(Ui::kBorder) + m.S(4);
+    base_h_ = m.y + m.S(Ui::kBorder) + m.S(4);
   }
   const GameDialogArt* a = Art();
-  pic_.w = w_;
+  pic_.w = UiPixels(w_);
   pic_.h = h;
-  random_map::DrawParchment(pic_.argb, w_, h, a ? a->parchment : nullptr);
-  random_map::DrawDialogFrame(pic_.argb, w_, h, a ? a->dialog : nullptr, Ui::kBorder);
+  random_map::DrawParchment(pic_.argb, pic_.w, h, a ? a->parchment : nullptr);
+  random_map::DrawDialogFrame(pic_.argb, pic_.w, h, a ? a->dialog : nullptr, UiPixels(Ui::kBorder));
   Ui d(w_, h, &pic_.argb, lang_, &open_);
-  d.y = Ui::kBorder + 10;
+  d.y = d.S(Ui::kBorder) + d.S(10);
   build_(d);
   for (auto& p : d.popups_) p();
   hits_ = std::move(d.hits_);
@@ -408,12 +493,15 @@ bool Panel::Back() {
 Picture IconRow(const std::vector<std::string>& glyphs, int side, int gap, const std::string& tip, int under,
                 const std::string& lang, int* row_x) {
   Picture p;
+  side = UiPixels(side);
+  gap = UiPixels(gap);
   const int n = int(glyphs.size());
   const int row_w = n > 0 ? n * side + (n - 1) * gap : 0;
   // The tooltip: its box, its right edge under icon `under`'s.
-  const Writer tw(16, lang);
+  const Writer tw(UiPixels(16), lang);
   const bool has_tip = !tip.empty() && under >= 0 && under < n;
-  const int pad = 6, box_w = has_tip ? tw.Width(tip) + 2 * pad : 0, box_h = has_tip ? tw.Height() + 2 * pad : 0;
+  const int pad = UiPixels(6), box_w = has_tip ? tw.Width(tip) + 2 * pad : 0,
+            box_h = has_tip ? tw.Height() + 2 * pad : 0;
   const int tip_r = has_tip ? under * (side + gap) + side : 0;
   const int ox = has_tip ? std::max(0, box_w - tip_r) : 0;  // the row's x in the picture
   if (row_x) *row_x = ox;
@@ -430,7 +518,7 @@ Picture IconRow(const std::vector<std::string>& glyphs, int side, int gap, const
     tw.Draw(p.argb, p.w, p.h, x0 + pad, y0 + pad, tip, art::kInk);
   }
   const GameDialogArt* a = Art();
-  const Writer writer(28, "en");
+  const Writer writer(UiPixels(28), "en");
   for (int i = 0; i < n; ++i) {
     std::vector<uint32_t> one;
     random_map::DrawParchment(one, side, side, a ? a->parchment : nullptr);

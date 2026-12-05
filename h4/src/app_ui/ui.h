@@ -25,6 +25,12 @@ struct Picture {
   std::vector<uint32_t> argb;
 };
 
+// The app's panels are laid out at the sizes they were designed at (a game frame of 1624x1024 on a
+// tablet's screen). A phone's screen is smaller, so there they are drawn larger, this percent of
+// the design: the words stay as tall in millimetres as on a tablet (100 there and on the desktop).
+int UiPercent();
+inline int UiPixels(int design) { return (design * UiPercent() + 50) / 100; }
+
 class Ui;
 using Build = std::function<void(Ui&)>;
 
@@ -34,8 +40,11 @@ class Ui {
   const char* T(const char* english) const;
   const std::string& lang() const { return lang_; }
   int width() const { return w_; }
-  int left() const { return kBorder + kPad; }
-  int right() const { return w_ - kBorder - kPad; }
+  int left() const { return S(kBorder) + S(kPad); }
+  int right() const { return w_ - S(kBorder) - S(kPad); }
+  // A design size in the panel's pixels (UiPercent).
+  int S(int v) const { return (v * percent_ + 50) / 100; }
+  float Sf(float v) const { return v * float(percent_) / 100.0f; }
   int y = 0;  // where the next part goes
 
   // A title, centred (the game's dialogs' big font).
@@ -86,12 +95,14 @@ class Ui {
     bool drag = false;  // a slider: its moves too
     bool popup = false;
   };
+  // `w`: the design width; `h`: the picture's height in pixels (0: measuring).
   Ui(int w, int h, std::vector<uint32_t>* px, const std::string& lang, std::string* open);
   const Writer& W(int size) const;
   void Fill(int x0, int y0, int x1, int y1, uint32_t c) const;
   void Frame(int x0, int y0, int x1, int y1, uint32_t c) const;
   void Plate(int x0, int y0, int x1, int y1, bool lit) const;
   void Arrow(int cx, int cy, uint32_t c) const;  // ▾
+  int percent_ = 100;  // the design size in pixels: UiPercent
   int w_, h_;
   std::vector<uint32_t>* px_;
   std::string lang_;

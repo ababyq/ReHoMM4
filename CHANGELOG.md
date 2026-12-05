@@ -4,9 +4,21 @@ Each release's notes on GitHub are its section here (tools/release/make_release.
 
 ## 0.6.5
 
-The installer survives what phones actually hand it: a failed import no longer leaves a half
-unpacked game behind, and an archive opened from a cloud drive (a stream, not a file) is copied
-first and then unpacked.
+The installer survives what phones actually hand it, the phone's panels are readable, and the
+mod's trainer is in the app: its cheat codes are a panel in the settings (and the ⚙ row), typed
+into the game's chat for you.
+
+**Added / 新增**
+
+- 作弊面板：设置里新增「作弊」一栏，列出了 Mod 修改器的作弊项（免费材料、提升等级、获得技能、
+  学习魔法、最大士气、建造所有建筑、自动游戏、赢得战斗、战斗失败、作弊菜单，以及各兵种和物品），
+  点一下就把对应的指令输入游戏（TAB、指令、回车）。在对局地图上生效，游戏会把使用作弊计入最终评分。
+- 手机上的面板按屏幕大小放大（以毫米计与平板上的字一样高），设置、作弊、更新说明等面板在小屏手机上
+  不再小到看不清。
+
+**Changed / 变更**
+
+- 主菜单右上角去掉 ☕ 图标，Ko-fi 链接仍在设置里。
 
 **Fixed / 修复**
 
@@ -14,6 +26,7 @@ first and then unpacked.
   已经解出的内容，下次启动重新给出安装界面，而不是拿一个不完整的游戏去启动。
 - 从云盘（百度网盘等）直接选择压缩包时，系统给出的是流而不是文件，读取失败并报「压缩包无法读取」；
   现在先把流复制成临时文件再解包，读完即删。
+- 安装界面里常见的提示句（不是压缩包、压缩包无法读取、选错文件夹、空间不足等）随界面语言显示中文。
 - 启动时只把含有 `h4mod.exe`/`heroes4.exe` 的目录当作游戏：半截的 `game` 目录会被识别并提示重新
   安装（日志写明「is there but holds no game」）。
 

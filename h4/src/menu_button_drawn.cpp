@@ -112,6 +112,50 @@ std::string g_upd_file;                        // where it was downloaded to
 // Input, from the SDL event watch (any thread) for the guest thread's pass (under g_mu).
 bool g_hooked = false;
 const h4::app_ui::Picture* g_shown_pic = nullptr;  // in the frame now
+// A panel taller than the frame (the settings on a phone's small screen, where they are drawn
+// larger) is given to the frame in parts: the view is the panel's drawing from `g_scroll` down,
+// with a bar at its foot whose left and right arrows turn a page.
+constexpr int kScrollBar = 56;  // its height in the view's pixels
+h4::app_ui::Picture g_view;
+int g_scroll = 0, g_scroll_max = 0;
+bool g_scroll_bar = false;
+
+// The frame's part of the panel's drawing `full` (its `version`): a pointer to it (or to its view).
+const h4::app_ui::Picture* PanelView(const h4::app_ui::Picture& full, uint64_t version, int frame_h) {
+  static uint64_t made_version = 0;
+  static int made_scroll = -1, made_h = 0;
+  g_scroll_max = std::max(0, full.h - frame_h);
+  g_scroll = std::max(0, std::min(g_scroll, g_scroll_max));
+  g_scroll_bar = g_scroll_max > 0;
+  if (!g_scroll_bar) return &full;
+  if (g_view.w == full.w && g_view.h == frame_h && made_version == version && made_scroll == g_scroll &&
+      made_h == frame_h)
+    return &g_view;
+  made_version = version, made_scroll = g_scroll, made_h = frame_h;
+  g_view.w = full.w;
+  g_view.h = frame_h;
+  g_view.argb.assign(size_t(g_view.w) * size_t(frame_h), 0);
+  for (int y = 0; y < frame_h; ++y)
+    std::memcpy(&g_view.argb[size_t(y) * size_t(g_view.w)], &full.argb[size_t(g_scroll + y) * size_t(full.w)],
+                size_t(full.w) * sizeof(uint32_t));
+  // The bar: dark, with a gold arrow at either end (left: up a page, right: down).
+  const int y0 = frame_h - kScrollBar;
+  for (int y = y0; y < frame_h; ++y)
+    for (int x = 0; x < g_view.w; ++x) g_view.argb[size_t(y) * size_t(g_view.w) + size_t(x)] = 0xFF23180C;
+  auto arrow = [](std::vector<uint32_t>& px, int w, int y0b, int cx, int cy, bool up) {
+    for (int r = 0; r < 12; ++r)
+      for (int x = -12 + r; x <= 12 - r; ++x) {
+        const int y = up ? cy - 6 + r : cy + 6 - r;
+        if (y >= y0b && y < y0b + kScrollBar) px[size_t(y) * size_t(w) + size_t(cx + x)] = 0xFFE8C878;
+      }
+  };
+  const int cy = y0 + kScrollBar / 2;
+  arrow(g_view.argb, g_view.w, y0, 40, cy, true);
+  arrow(g_view.argb, g_view.w, y0, g_view.w - 40, cy, false);
+  return &g_view;
+}
+
+
 bool g_clicked = false;               // a click (the button released)
 bool g_click_right = false;
 float g_click_x = 0, g_click_y = 0;   // where (window x, y)
@@ -119,6 +163,12 @@ bool g_pressed = false;               // the left button went down (a slider hel
 float g_press_x = 0, g_press_y = 0;
 bool g_released = false;
 float g_drag_x = -1;                  // the pointer's x while the left button is down
+bool g_down = false;                  // the left button is down (a drag may scroll the panel)
+float g_down_x = 0, g_down_y = 0;     // where it went down (window x, y)
+bool g_swipe_used = false;            // the drag is a scroll, not a click
+float g_swipe_dy = 0;                 // its movement since the last pass (window y)
+float g_swipe_last = 0;               // where the last motion was (window y)
+float g_wheel = 0;                    // the wheel's movement not yet used (a page of the panel)
 bool g_back = false;                  // Esc (a gamepad's)
 bool g_taken = false;                 // the last button event was on the settings (not the game's)
 float g_hit[4] = {0, 0, 0, 0};        // where the picture is in the window: l, t, r, b
@@ -139,8 +189,21 @@ bool ToPicture(float x, float y, int w, int h, float* px, float* py) {
 bool OnEvent(void*, SDL_Event* e) {
   std::lock_guard<std::mutex> l(g_mu);
   if (!g_shown_pic) return true;
+  if (e->type == SDL_EVENT_MOUSE_WHEEL) {
+    if (g_open) g_wheel += e->wheel.y;
+    return true;
+  }
   if (e->type == SDL_EVENT_MOUSE_MOTION) {
     if (g_open) g_drag_x = e->motion.x;
+    if (g_open && g_down) {  // a drag over the panel scrolls it (a finger: no wheel on a phone)
+      if (!g_swipe_used && std::fabs(e->motion.y - g_down_y) > 18) {
+        g_swipe_used = true;
+        g_swipe_last = e->motion.y;
+      } else if (g_swipe_used) {
+        g_swipe_dy += e->motion.y - g_swipe_last;
+        g_swipe_last = e->motion.y;
+      }
+    }
     g_point_x = e->motion.x, g_point_y = e->motion.y;
     g_point_ms = SDL_GetTicks();
     return true;
@@ -155,10 +218,18 @@ bool OnEvent(void*, SDL_Event* e) {
     if (g_open && !right) {
       g_pressed = true;
       g_press_x = x, g_press_y = y;
+      g_down = true, g_down_x = x, g_down_y = y;
+      g_swipe_used = false, g_swipe_dy = 0;
     }
     return true;
   }
   g_released = true;
+  g_down = false;
+  if (g_swipe_used) {  // (it scrolled the panel: not a click)
+    g_swipe_used = false, g_swipe_dy = 0;
+    g_point_ms = 0;
+    return true;
+  }
   g_point_ms = 0;  // (no tooltip after a click, until the pointer moves)
   if (in || g_open) {  // (a click elsewhere closes the panel)
     g_clicked = true;
@@ -535,8 +606,12 @@ void FetchReleases() {
 constexpr int kSettingsW = 480, kGamepadW = 780;
 
 void ShowSettings();
+void ShowCheats(int page);
 
-void Close() { g_open = false; }
+void Close() {
+  g_open = false;
+  g_scroll = 0;
+}
 
 // A message with buttons (none: OK, back to the settings).
 void ShowMessage(const std::string& title, const std::string& text,
@@ -910,6 +985,148 @@ void ShowGamepad() {
   g_open = true;
 }
 
+
+// ---- cheats: the game's own chat commands (TAB, the code, Enter), the mod's trainer in the app
+
+constexpr int kCheatW = 580;
+
+// One cheat: its code (typed into the game's chat; the mod's table holds the codes) and its name.
+struct Cheat {
+  const char* code;
+  const char* en;
+  const char* zh;
+};
+
+// The hero and the map.
+const Cheat kCheatHero[] = {
+    {"nwcAmbrosia", "Free materials", "免费材料"},
+    {"nwcThoth", "Increase level", "提升等级"},
+    {"nwcAthena", "Gain skill", "获得技能"},
+    {"nwcIsis", "Learn spells", "学习魔法"},
+    {"nwcPan", "Max morale", "最大士气"},
+    {"nwcCityOfTroy", "Build all buildings", "建造所有建筑"},
+    {"nwcGoSolo", "Auto play", "自动游戏"},
+    {"nwcAres", "Win combat", "赢得战斗"},
+    {"nwcAchilles", "Lose combat", "战斗失败"},
+    {"nwcImAGod", "Cheat menu", "作弊菜单"},
+};
+
+// The hero's army.
+const Cheat kCheatCreatures[] = {
+    {"nwcTristram", "Crusaders", "十字军"},
+    {"nwcLancelot", "Champions", "冠军骑士"},
+    {"nwcStMichael", "Angels", "天使"},
+    {"nwcSevenLittleGuys", "Dwarves", "矮人"},
+    {"nwcMerlin", "Magi", "法师"},
+    {"nwcCronus", "Titans", "泰坦"},
+    {"nwcBlahBlah", "Vampires", "吸血鬼"},
+    {"nwcHades", "Devils", "恶魔"},
+    {"nwcUnderTheBridge", "Trolls", "巨魔"},
+    {"nwcKingMinos", "Minotaur", "牛头怪"},
+    {"nwcXanthus", "Nightmares", "梦魇"},
+    {"nwcFafnir", "Black dragons", "黑龙"},
+    {"nwcDoYouSmellBrownies", "Sprites", "妖精"},
+    {"nwcFenrir", "Wolves", "恶狼"},
+    {"nwcFixMyShoes", "Elves", "精灵"},
+    {"nwcTheLast", "Unicorn", "独角兽"},
+    {"nwcRa", "Phoenix", "凤凰"},
+    {"nwcValkyries", "Ogre magi", "兽人法师"},
+    {"nwcGrendel", "Behemoth", "巨兽"},
+};
+
+// The hero's things.
+const Cheat kCheatItems[] = {
+    {"nwcHephaestus", "Elven chainmail", "精灵锁子甲"},
+    {"nwcEtTuBrute", "Dagger of despair", "绝望匕首"},
+    {"nwcExcalibur", "Ring of greater negation", "大否定之戒"},
+    {"nwcNibelungenlied", "Sword of the gods", "神剑"},
+    {"nwcAphrodite", "Tatooed white trash", "白色垃圾"},
+};
+
+// The chat command typed by the app: TAB (the game's chat line), the code, Enter, as the events
+// SDL gives the game (its text input goes to that line, not to a panel: the panel closes first).
+void CheatSay(const std::string& code) {
+  Close();
+  g_shown_pic = nullptr;  // (given to the frame again: the gear or the notice)
+  // The keys go in as SDL's own would (a phone's keyboard is the same): the port turns them
+  // into the game's WM_KEYDOWN/WM_CHAR through TranslateMessage, so the text is typed one key
+  // at a time, capitals with Shift. (SDL_EVENT_TEXT_INPUT would only reach a game that uses
+  // SDL2's text input itself, which this one does not.)
+  uint32_t win = 0;
+  if (SDL_Window** ws = SDL_GetWindows(nullptr)) {
+    if (ws[0]) win = SDL_GetWindowID(ws[0]);
+    SDL_free(ws);
+  }
+  auto key = [win](SDL_Scancode sc, SDL_Keycode k, bool down, SDL_Keymod mod) {
+    SDL_Event e{};
+    e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    e.key.windowID = win;
+    e.key.scancode = sc;
+    e.key.key = k;
+    e.key.down = down;
+    e.key.repeat = false;
+    e.key.mod = mod;
+    SDL_PushEvent(&e);
+  };
+  key(SDL_SCANCODE_TAB, SDLK_TAB, true, SDL_KMOD_NONE);
+  key(SDL_SCANCODE_TAB, SDLK_TAB, false, SDL_KMOD_NONE);
+  for (const char c : code) {
+    const bool upper = c >= 'A' && c <= 'Z';
+    const char lower = upper ? char(c - 'A' + 'a') : c;
+    if (lower < 'a' || lower > 'z') continue;
+    const SDL_Keycode k = SDL_Keycode(SDLK_A + (lower - 'a'));
+    SDL_Keymod mod = SDL_KMOD_NONE;
+    SDL_Scancode sc = SDL_GetScancodeFromKey(k, &mod);
+    if (upper) {
+      key(SDL_SCANCODE_LSHIFT, SDLK_LSHIFT, true, SDL_KMOD_LSHIFT);
+      mod = SDL_KMOD_LSHIFT;
+    }
+    key(sc, k, true, mod);
+    key(sc, k, false, mod);
+    if (upper) key(SDL_SCANCODE_LSHIFT, SDLK_LSHIFT, false, SDL_KMOD_NONE);
+  }
+  key(SDL_SCANCODE_RETURN, SDLK_RETURN, true, SDL_KMOD_NONE);
+  key(SDL_SCANCODE_RETURN, SDLK_RETURN, false, SDL_KMOD_NONE);
+  std::fprintf(stderr, "h4: cheat: %s\n", code.c_str());
+}
+
+void ShowCheats(int page) {
+  g_panel.Set(kCheatW, UiLang(), [page](Ui& ui) {
+    const bool zh = ui.lang().rfind("zh", 0) == 0;
+    auto name = [zh](const Cheat& c) { return std::string(zh ? c.zh : c.en); };
+    auto buttons = [&ui, &name](const Cheat* list, size_t n) {
+      std::vector<std::pair<std::string, std::function<void()>>> b;
+      for (size_t i = 0; i < n; ++i) {
+        const std::string code = list[i].code;
+        b.push_back({name(list[i]), [code] { CheatSay(code); }});
+      }
+      ui.Buttons(b);
+    };
+    ui.Close(Close);
+    ui.Title(ui.T("Cheats"));
+    ui.Paragraph(ui.T("In an adventure map; the game counts the use of a cheat in the final score."), true);
+    if (page == 0) {
+      ui.Paragraph(ui.T("The hero and the map"));
+      buttons(kCheatHero, sizeof kCheatHero / sizeof kCheatHero[0]);
+      ui.Gap(2);
+      ui.Buttons({{ui.T("Creatures"), [] { ShowCheats(1); }},
+                  {ui.T("Items"), [] { ShowCheats(2); }},
+                  {ui.T("Back"), ShowSettings}});
+    } else if (page == 1) {
+      ui.Paragraph(ui.T("The hero's army"));
+      buttons(kCheatCreatures, sizeof kCheatCreatures / sizeof kCheatCreatures[0]);
+      ui.Gap(2);
+      ui.Buttons({{ui.T("Hero and map"), [] { ShowCheats(0); }}, {ui.T("Back"), ShowSettings}});
+    } else {
+      ui.Paragraph(ui.T("Items"));
+      buttons(kCheatItems, sizeof kCheatItems / sizeof kCheatItems[0]);
+      ui.Gap(2);
+      ui.Buttons({{ui.T("Hero and map"), [] { ShowCheats(0); }}, {ui.T("Back"), ShowSettings}});
+    }
+  });
+  g_open = true;
+}
+
 void ShowSettings() {
   g_panel.Set(kSettingsW, UiLang(), [](Ui& ui) {
     ui.Close(Close);
@@ -1035,6 +1252,7 @@ void ShowSettings() {
 #endif
     );
 #endif
+    ui.LabelButton(ui.T("Cheats"), ui.T("Open"), [] { ShowCheats(0); });
     ui.LabelButton(ui.T("Gamepad"), ui.T("Set up"), ShowGamepad);
 #if defined(H4_NATIVE_SYNC)
     ui.LabelButton(ui.T("Folders"), ui.T("Show"), ShowFolders);
@@ -1086,15 +1304,13 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
     }
     recomp::SetPadEventHook(PadEvent);
   }
-  {  // the buttons: ☁️ while the sync is on, ☕, ⚙
+  {  // the buttons: ☁️ while the sync is on, ⚙ (the Ko-fi page is in the settings)
     std::vector<std::string> icons;
 #if defined(H4_NATIVE_SYNC)
     if (h4::native::SyncOn()) icons.push_back("sync");
 #endif
-#if defined(H4_KOFI)
-    icons.push_back("kofi");
-#endif
     icons.push_back("settings");
+    icons.push_back("cheats");  // the trainer (the mod's cheat commands)
     // The tooltip: the icon the pointer has rested on for 0.4 s (not right after a click).
     std::string tip;
     int under = -1;
@@ -1112,11 +1328,13 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       g_icons = icons;
       g_tip = tip;
       std::vector<std::string> glyphs;
-      for (const std::string& i : icons) glyphs.push_back(i == "sync" ? "☁" : i == "kofi" ? "☕" : "⚙");
+      for (const std::string& i : icons)
+        glyphs.push_back(i == "sync" ? "☁" : i == "kofi" ? "☕" : i == "cheats" ? "★" : "⚙");
       const std::string lang = UiLang();
       const std::string text = tip.empty()       ? ""
                                : tip == "sync"   ? h4::TrIn(lang, "Save sync")
                                : tip == "kofi"   ? h4::TrIn(lang, "Support the author on Ko-fi")
+                               : tip == "cheats" ? h4::TrIn(lang, "Cheats")
                                                  : std::string(h4::TrIn(lang, "Settings")) + " ReHoMM4";
       g_gear = app_ui::IconRow(glyphs, kGearSide, kGearGap, text, under, lang, &g_icons_x);
       if (g_shown_pic == &g_gear) g_shown_pic = nullptr;  // (given to the frame again)
@@ -1134,7 +1352,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
 #if defined(H4_DRAWN_IOS)
   if (shown && !g_open && h4::AskSaveSyncFolder()) ShowSyncPanel(false);  // the first menu: where to sync
 #endif
-  if (!shown) g_open = false;
+  if (!shown) g_open = false, g_scroll = 0;
   if (static bool tested = false; shown && !tested) {  // H4_TEST_SETTINGS=<panel>: open at the first main menu
     tested = true;
     if (const char* t = std::getenv("H4_TEST_SETTINGS")) {
@@ -1161,14 +1379,31 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       g_open = false;
     }
   }
-  const h4::app_ui::Picture* pic_now = g_open ? &g_panel.Draw() : &g_gear;
+  const recomp::gfx::Presentation pres = recomp::gfx::LastPresentation();
+  const h4::app_ui::Picture* pic_now =
+      g_open ? PanelView(g_panel.Draw(), g_panel.version(), pres.src_h > 0 ? pres.src_h : g_panel.base_height())
+             : &g_gear;
+  if (g_scroll_bar && g_scroll_max > 0) {  // a drag or the wheel over a panel taller than the frame
+    const float k = g_hit[3] > g_hit[1] ? float(pic_now->h) / (g_hit[3] - g_hit[1]) : 1.0f;
+    if (g_swipe_dy != 0) {
+      g_scroll = std::max(0, std::min(g_scroll_max, g_scroll - int(g_swipe_dy * k)));
+      g_swipe_dy = 0;
+      if (g_panel.holding()) g_released = true;  // (a slider under the finger let go)
+    }
+    if (g_wheel != 0) {
+      g_scroll = std::max(0, std::min(g_scroll_max, g_scroll - int(g_wheel * k * 48)));
+      g_wheel = 0;
+    }
+  }
   float px = -1, py = -1;
   if (g_pressed) {
     g_pressed = false;
-    if (g_open && ToPicture(g_press_x, g_press_y, pic_now->w, pic_now->h, &px, &py)) g_panel.Press(int(px), int(py));
+    if (g_open && ToPicture(g_press_x, g_press_y, pic_now->w, pic_now->h, &px, &py))
+      g_panel.Press(int(px), int(py) + g_scroll);
   }
   if (g_drag_x >= 0) {
-    if (g_open && g_panel.holding() && ToPicture(g_drag_x, 0, pic_now->w, pic_now->h, &px, &py)) g_panel.Drag(int(px));
+    if (g_open && g_panel.holding() && ToPicture(g_drag_x, 0, pic_now->w, pic_now->h, &px, &py))
+      g_panel.Drag(int(px));
     g_drag_x = -1;
   }
   if (g_released) {
@@ -1190,7 +1425,13 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       else if (icon == "sync") ShowSyncPanel(false);
 #endif
       else if (icon == "settings") ShowSettings();
-    } else if (!g_panel.Click(in ? int(px) : -1, in ? int(py) : -1, g_click_right)) {
+      else if (icon == "cheats") ShowCheats(0);
+    } else if (in && g_scroll_bar && int(py) >= pic_now->h - kScrollBar) {
+      // The view's bar: left arrow up a page, right arrow down.
+      const int page = std::max(1, pic_now->h * 2 / 3);
+      if (int(px) < pic_now->w / 2) g_scroll = std::max(0, g_scroll - page);
+      else g_scroll = std::min(g_scroll_max, g_scroll + page);
+    } else if (!g_panel.Click(in ? int(px) : -1, in ? int(py) + g_scroll : -1, g_click_right)) {
       g_open = false;  // beside the panel: shut
     }
   }
@@ -1207,7 +1448,10 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
     l.lock();
   }
 #endif
-  const h4::app_ui::Picture* pic = !shown ? nullptr : g_open ? &g_panel.Draw() : &g_gear;
+  const h4::app_ui::Picture* pic =
+      !shown ? nullptr
+             : g_open ? PanelView(g_panel.Draw(), g_panel.version(), pres.src_h > 0 ? pres.src_h : g_panel.base_height())
+                      : &g_gear;
   int fx = 0, fy = y;
   if (pic) {
     const recomp::gfx::Presentation p = recomp::gfx::LastPresentation();
@@ -1215,7 +1459,8 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       fx = std::max(4, std::min(x - pic->w, (p.src_w > 0 ? p.src_w : x + pic->w) - pic->w - 4));
     } else if (p.src_w > 0 && p.src_h > 0) {  // a panel: in the middle
       fx = std::max(0, (p.src_w - pic->w) / 2);
-      fy = std::max(0, std::min((p.src_h - g_panel.base_height()) / 2, p.src_h - pic->h));
+      fy = pic->h >= p.src_h ? 0
+                             : std::max(0, std::min((p.src_h - g_panel.base_height()) / 2, p.src_h - pic->h));
     }
     if (ww > 0 && wh > 0) {
       float l0, t0, r0, b0;
@@ -1241,7 +1486,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
     if (notice) recomp::gfx::SetPresentNoticePos(x, y, shown);
     else recomp::gfx::SetPresentBadgePos(x, y, shown);
   };
-  const uint64_t now = pic == &g_gear ? 0 : g_panel.version();
+  const uint64_t now = pic == &g_gear ? 0 : g_panel.version() * 4096 + uint64_t(g_scroll);
   bool wake = pic != g_shown_pic || g_resized.exchange(false);
   if (pic && (pic != g_shown_pic || now != given)) {
     give(pic->argb.data(), pic->w, pic->h);
