@@ -136,7 +136,8 @@ bool PickedFiles(std::vector<PickedFile>* result) {
     const size_t tab = line.find('\t');
     if (tab == std::string::npos) continue;
     PickedFile f{line.substr(0, tab), line.substr(tab + 1)};
-    g_fds.push_back(std::atoi(f.path.c_str() + f.path.rfind('/') + 1));
+    f.fd = std::atoi(f.path.c_str() + f.path.rfind('/') + 1);
+    g_fds.push_back(f.fd);
     out.push_back(f);
   }
   env->DeleteLocalRef(arr);

@@ -28,6 +28,10 @@ bool RandomMapPass(bool shown, int l, int t, int r, int b, const std::string& fo
 // Whether the generator needs to update a frame while the guest is idle.
 bool TakeRandomMapRedraw();
 
+// Whether its button or panel is on the frame (the presentation badge): the settings row then
+// draws in the notice overlay, so the two are up at once (resolution.cpp's UpdateMenuOverlays).
+bool RandomMapShown();
+
 // Whether a guest folder is the generated maps' (…\RandomMaps\): its list newest first.
 bool IsRandomMapsFolder(const std::string& folder);
 

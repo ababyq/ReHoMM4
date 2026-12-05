@@ -29,7 +29,10 @@ void SetGameFolder(const std::string& path);
 void SetLanguageChoice(const std::string& lang, const std::string& saved_path);
 // Shows or hides it, its top-right corner at (x, y) in the game's frame (pixels; ☕ and ☁️ left
 // of it); called on every main loop pass. (`left`: the menu's top-left corner's frame x, unused.)
-void ShowLanguageButton(bool shown, int x, int y, int left = -1);
+// `notice`: drawn in the frame's notice overlay rather than the badge: the random map generator
+// uses the badge over the scenario list, so the two are up at once (resolution.cpp's
+// UpdateMenuOverlays).
+void ShowLanguageButton(bool shown, int x, int y, int left = -1, bool notice = false);
 // The Mac, Linux and Android apps: the app started again as it was (a new language applied at its
 // start).
 void RestartApp();
@@ -55,7 +58,7 @@ void StartSaveSync(const std::string& data_dir);
 #else
 // Elsewhere (the plain desktop builds) no button.
 inline void SetLanguageChoice(const std::string&, const std::string&) {}
-inline void ShowLanguageButton(bool, int, int, int = -1) {}
+inline void ShowLanguageButton(bool, int, int, int = -1, bool = false) {}
 #endif
 
 }  // namespace h4

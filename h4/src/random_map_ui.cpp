@@ -1,6 +1,7 @@
 // The random map generator in the scenario list (random_map_ui.h).
 #include "random_map_ui.h"
 #include "army_tap.h"
+#include "ui_text.h"
 
 #include <SDL3/SDL.h>
 #include <sys/stat.h>
@@ -53,6 +54,7 @@ struct Data {
   random_map::Resources res;
   random_map::Font font;
   random_map::Font button_fonts[9];                   // the buttons': prose_antique 20, 22 ... 36
+  random_map::CjkFont cjk;                            // the Chinese data's glyphs (8bpp16.fon)
   std::map<std::string, random_map::Image> button;   // layers.button.large: "released", "pressed"
   random_map::Image parchment;                       // the panel's: from the game's options dialog
   random_map::Image dialog;                          // that dialog's whole background (its frame)
@@ -217,6 +219,11 @@ void Load() {
     g_load = -1;
     return;
   }
+  // The Chinese data packages' own glyphs for their names and the app's Chinese words (cjk.h): the
+  // game's text code reads the same file as its font (mod_loader.cpp); without it the words are
+  // English.
+  if (d->cjk.Load(GuestToHost("8bpp16.fon")))
+    std::fprintf(stderr, "h4: random map: Chinese font: %d glyphs\n", d->cjk.glyphs());
   {  // the game's own text button, for ours (left plain without it)
     std::vector<uint8_t> bytes;
     if (d->res.Read("layers.button.large.h4d", bytes)) d->button = random_map::ReadLayers(bytes);
@@ -590,6 +597,8 @@ bool RemoveSelected(const std::string& folder) {
 
 bool TakeRandomMapRedraw() { return g_redraw_requested.exchange(false); }
 
+bool RandomMapShown() { return g_shown; }
+
 bool RandomMapTyping() {
   std::lock_guard<std::mutex> lock(g_mu);
   return g_shown && g_open && g_panel.typing();
@@ -705,9 +714,15 @@ bool RandomMapPass(bool shown, int l, int t, int r, int b, const std::string& fo
     return written;
   }
   if (!g_panel_ready) {
-    // The game's language (main.cpp's H4_LANG: a translation's, or a GOG install's own).
+    // The game's language (main.cpp's H4_LANG: a translation's, or a GOG install's own). A game
+    // whose language has no ui_text file (English, or a Chinese data package, whose file names and
+    // text are Chinese while the language code stays the source one) shows the panel's words in
+    // the interface's language choice instead, its code page the game's (locale.h).
     const char* lang = std::getenv("H4_LANG");
-    g_panel.Init(&g_data->font, lang ? lang : "", RandomSeed());
+    std::string words_lang = lang ? lang : "";
+    if (!h4::UiWords(words_lang)) words_lang = h4::UiLanguageChoice();
+    g_panel.Init(&g_data->font, words_lang, RandomSeed());
+    g_panel.SetCjkFont(g_data->cjk.loaded() ? &g_data->cjk : nullptr);
     if (g_data->parchment.w > 0) g_panel.SetBackground(&g_data->parchment);
     if (g_data->dialog.w > 0) g_panel.SetFrame(&g_data->dialog);
     const auto up = g_data->button.find("released"), down = g_data->button.find("pressed");

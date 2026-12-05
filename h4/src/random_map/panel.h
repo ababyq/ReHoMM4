@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "catalog.h"
+#include "cjk.h"
 #include "font.h"
 #include "generator.h"
 #include "hero_card.h"
@@ -26,6 +27,9 @@ class Panel {
 
   // `font`: the game's (Font::Load); `language`: the game's (locale.h), for the app's own words.
   void Init(const Font* font, std::string_view language, uint32_t seed);
+  // `cjk`: the Chinese data package's own glyphs (cjk.h; the game's 8bpp16.fon) for the data's
+  // names and the Chinese words; without it the app's words stay English.
+  void SetCjkFont(const CjkFont* cjk);
   // The heroes to choose from (until then: random ones only).
   void SetCatalog(const Catalog* catalog);
   // The hero card's pictures and texts (until then: names only).
@@ -95,6 +99,7 @@ class Panel {
     int x0, y0, x1, y1, id;
   };
   const Font* font_ = nullptr;
+  const CjkFont* cjk_ = nullptr;  // the Chinese glyphs of the data's font file (null: none)
   const Catalog* catalog_ = nullptr;
   const HeroArt* art_ = nullptr;
   int card_player_ = 0;  // whose hero the card shows: the row last changed

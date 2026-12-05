@@ -1,6 +1,7 @@
 #include "locale.h"
 
 #include "../ui_text.h"
+#include "runtime/hle/ansi.h"
 
 #include <cstdint>
 #include <cstring>
@@ -72,14 +73,20 @@ int CodePage(std::string_view code) {
   // French, Italian, Spanish...) Western.
   static const char* const k1250[] = {"pl", "cs", "sk", "hu", "sl", "hr", "ro"};
   static const char* const k1251[] = {"uk", "ru", "be", "bg", "sr", "mk"};
+  // Chinese: the game's data in it has a GBK font, and the app's words in it are UTF-8 to convert.
+  static const char* const k936[] = {"zh", "zh-cn", "zh_cn", "zh-hans", "zh-hans-cn", "zh-sg"};
   for (const char* c : k1250)
     if (code == c) return 1250;
   for (const char* c : k1251)
     if (code == c) return 1251;
+  for (const char* c : k936)
+    if (code == c) return 936;
   return 1252;
 }
 
 std::string Encode(std::string_view utf8, int code_page) {
+  // GBK is the runtime's own table (runtime/hle/ansi.h): the guest's file names use it.
+  if (code_page == 936) return recomp::hle::ansi::HostToGuest(std::string(utf8));
   const uint16_t* high = kHigh[code_page == 1250 ? 0 : code_page == 1251 ? 1 : 2];
   std::string out;
   for (size_t i = 0; i < utf8.size();) {
@@ -112,6 +119,14 @@ void Locale::Set(std::string_view code) {
 }
 
 std::string Locale::Text(const char* english) const {
+  // A Chinese word the app cannot draw or convert (no glyph file in the data, or a host whose ANSI
+  // conversion is the identity, i.e. a Windows port) is better left English than '?': only the
+  // Chinese data packages' font has the characters, and only on the Android builds does Encode
+  // reach the GBK table.
+  if (code_page_ == 936 && (!has_chinese_font_ || !recomp::hle::ansi::Converts())) {
+    const char* bar = std::strchr(english, '|');
+    return bar ? std::string(english, size_t(bar - english)) : std::string(english);
+  }
   if (words_) {
     const auto it = words_->find(english);
     if (it != words_->end()) return Encode(it->second, code_page_);

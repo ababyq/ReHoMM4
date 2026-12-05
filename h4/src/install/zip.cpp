@@ -5,8 +5,18 @@
 
 #include <zlib.h>
 
+#include "runtime/hle/ansi.h"
+
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <vector>
@@ -57,17 +67,10 @@ std::string SafeName(std::string name) {
 
 }  // namespace
 
-bool UnzipFile(const std::string& zip, const std::string& dest_dir,
-               const std::function<bool(uint64_t, uint64_t)>& progress, std::string* error) {
-  std::FILE* f = std::fopen(zip.c_str(), "rb");
-  if (!f) {
-    *error = "The archive could not be opened.";
-    return false;
-  }
-  struct Closer {
-    std::FILE* f;
-    ~Closer() { std::fclose(f); }
-  } closer{f};
+namespace {
+
+bool UnzipOpened(std::FILE* f, const std::string& dest_dir,
+                 const std::function<bool(uint64_t, uint64_t)>& progress, std::string* error) {
   if (Seek(f, 0) != 0) {
     *error = "The archive could not be read.";
     return false;
@@ -128,6 +131,10 @@ bool UnzipFile(const std::string& zip, const std::string& dest_dir,
     e.local = Rd32(&cd[p + 42]);
     if (p + 46 + nl > cd.size()) break;
     e.name.assign(reinterpret_cast<const char*>(&cd[p + 46]), nl);
+    // A name without the UTF-8 flag (bit 11 of the flags) is in the archiver's own code page. The
+    // data archives made on Windows in Chinese have GBK names, which the host's file system (a
+    // UTF-8 one on Android) must get as UTF-8.
+    if (!(Rd16(&cd[p + 8]) & 0x0800u)) e.name = recomp::hle::ansi::GuestToHost(e.name);
     entries.push_back(std::move(e));
     total += entries.back().uncomp;
     p += 46 + size_t(nl) + el + cl;
@@ -239,6 +246,42 @@ bool UnzipFile(const std::string& zip, const std::string& dest_dir,
     }
   }
   return true;
+}
+
+}  // namespace
+
+bool UnzipFile(const std::string& zip, const std::string& dest_dir,
+               const std::function<bool(uint64_t, uint64_t)>& progress, std::string* error) {
+  std::FILE* f = std::fopen(zip.c_str(), "rb");
+  if (!f) {
+    *error = "The archive could not be opened.";
+    return false;
+  }
+  const bool ok = UnzipOpened(f, dest_dir, progress, error);
+  std::fclose(f);
+  return ok;
+}
+
+bool UnzipFd(int fd, const std::string& dest_dir,
+             const std::function<bool(uint64_t, uint64_t)>& progress, std::string* error) {
+  if (fd < 0) {
+    *error = "The archive could not be opened.";
+    return false;
+  }
+#if defined(_WIN32)
+  const int copy = _dup(fd);
+  std::FILE* f = copy < 0 ? nullptr : _fdopen(copy, "rb");
+#else
+  const int copy = dup(fd);
+  std::FILE* f = copy < 0 ? nullptr : fdopen(copy, "rb");
+#endif
+  if (!f) {
+    *error = "The archive could not be opened.";
+    return false;
+  }
+  const bool ok = UnzipOpened(f, dest_dir, progress, error);
+  std::fclose(f);
+  return ok;
 }
 
 }  // namespace h4::install

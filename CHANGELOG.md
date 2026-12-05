@@ -2,6 +2,24 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.3
+
+The settings button no longer disappears behind the random-map button, the random-map panel speaks
+Chinese, and a data archive whose folder names are GBK (not UTF-8) imports without mojibake.
+
+**Fixed / 修复**
+
+- 「设置」入口在剧情列表里不再被「随机地图」按钮顶掉：两者原来画在同一条 overlay 上，现在随机地图占
+  徽标槽、设置行改画通知槽，切换时互相让位，不会再残留上一个按钮的图像。
+- 导入数据包时，压缩包里用 GBK 编码的中文文件夹名（Windows 压出来的包没有 UTF-8 标志位）会转换成
+  UTF-8 再建文件，不再出现 `EQMod ╡╪═╝` 这类乱码目录。
+- 随机地图面板里的中文不再显示成 `?`：数据包的 `8bpp16.fon` 按 GB2312 区位取出 8178 个 16x16 字形，
+  面板用这套字形画中文；真正无法画中文的环境（如 Windows 版没有转换表时）自动退回英文。
+
+**Changed / 变更**
+
+- 随机地图面板新增中文词条（zh 界面语言下生效），地图、战役、剧本的中文名直接按包里的字节显示。
+
 ## 0.6.2
 
 The update panel in the settings now describes this project's releases, not the upstream port's,

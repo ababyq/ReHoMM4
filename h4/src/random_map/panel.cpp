@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstring>
 #include <map>
+#include <utility>
 
 namespace h4::random_map {
 namespace {
@@ -80,6 +81,127 @@ struct Canvas {
   }
 };
 
+// The game's text is the game's bytes: one byte a character up to 0x80, a two-byte GBK character
+// above (the Chinese data packages' words and names). `cjk` draws those pairs; without it the
+// game's font draws both bytes (a non-Chinese translation's one byte a character).
+bool IsPair(const std::string& s, size_t i) {
+  return i + 1 < s.size() && static_cast<unsigned char>(s[i]) >= 0x80 &&
+         static_cast<unsigned char>(s[i + 1]) >= 0x80;
+}
+
+void BlendPx(std::vector<uint32_t>& px, int w, int h, int x, int y, uint32_t c, uint32_t a) {
+  if (!a || x < 0 || x >= w || y < 0 || y >= h) return;
+  uint32_t& d = px[size_t(y) * w + size_t(x)];
+  uint32_t out = 0xFF000000;
+  for (int sh = 0; sh < 24; sh += 8) {
+    const uint32_t sc = c >> sh & 255, dc = d >> sh & 255;
+    out |= ((sc * a + dc * (255 - a)) / 255) << sh;
+  }
+  d = out;
+}
+
+// `s`'s width with `font` (one byte a character) or `cjk` (a GBK pair 16 wide).
+int TextWidth(const Font* font, const CjkFont* cjk, const std::string& s) {
+  int w = 0;
+  for (size_t i = 0; i < s.size();) {
+    if (IsPair(s, i)) {
+      w += cjk ? cjk->Advance() : (font ? font->Width(s.substr(i, 2)) : 16);
+      i += 2;
+      continue;
+    }
+    size_t j = i;
+    while (j < s.size() && !IsPair(s, j)) ++j;
+    const std::string run = s.substr(i, j - i);
+    w += font ? font->Width(run) : 8 * int(run.size());
+    i = j;
+  }
+  return w;
+}
+
+// `s` at (x, y) in an ARGB picture, each run with the font that has it.
+void TextDraw(const Font* font, const CjkFont* cjk, std::vector<uint32_t>& px, int w, int h, int x, int y,
+              const std::string& s, uint32_t ink, bool shadow = false) {
+  int cx = x;
+  const int dy = cjk && font ? std::max(0, (font->Height() - cjk->Height()) / 2) : 0;
+  for (size_t i = 0; i < s.size();) {
+    if (IsPair(s, i)) {
+      const unsigned char lead = static_cast<unsigned char>(s[i]),
+                          trail = static_cast<unsigned char>(s[i + 1]);
+      if (cjk && cjk->loaded()) {
+        for (int gy = 0; gy < cjk->Height(); ++gy)
+          for (int gx = 0; gx < cjk->Advance(); ++gx) {
+            const uint8_t a = cjk->Alpha(lead, trail, gx, gy);
+            if (a) BlendPx(px, w, h, cx + gx, y + dy + gy, ink, (a * (ink >> 24)) / 255);
+          }
+        cx += cjk->Advance();
+      } else if (font) {
+        font->Draw(px, w, h, cx, y, s.substr(i, 2), ink, shadow);
+        cx += font->Width(s.substr(i, 2));
+      }
+      i += 2;
+      continue;
+    }
+    size_t j = i;
+    while (j < s.size() && !IsPair(s, j)) ++j;
+    if (font) {
+      const std::string run = s.substr(i, j - i);
+      font->Draw(px, w, h, cx, y, run, ink, shadow);
+      cx += font->Width(run);
+    }
+    i = j;
+  }
+}
+
+// The longest whole-character prefix of `s` that `width` holds (never half a GBK pair).
+std::string TextFit(const Font* font, const CjkFont* cjk, std::string s, int width) {
+  while (s.size() > 1 && TextWidth(font, cjk, s) > width) {
+    const size_t n = s.size();
+    const bool pair = static_cast<unsigned char>(s[n - 2]) >= 0x80 &&
+                      static_cast<unsigned char>(s[n - 1]) >= 0x80;
+    s.resize(n - (pair ? 2 : 1));
+  }
+  return s;
+}
+
+// Lines of at most `width`, `max` of them at most: at the spaces of the game's words, between
+// characters where there is none (the Chinese data's words have none), never inside a GBK pair.
+std::vector<std::string> WrapText(const Font* font, const CjkFont* cjk, const std::string& s, int width,
+                                  size_t max) {
+  std::vector<std::string> out;
+  std::string line;
+  const auto flush = [&]() {
+    while (!line.empty() && line.back() == ' ') line.pop_back();
+    out.push_back(line);
+    line.clear();
+  };
+  for (size_t i = 0; i < s.size() && out.size() < max;) {
+    const size_t n = IsPair(s, i) ? 2 : 1;
+    if (s[i] == ' ' && line.empty()) {
+      i += n;
+      continue;
+    }
+    std::string next = line + s.substr(i, n);
+    if (!line.empty() && TextWidth(font, cjk, next) > width) {
+      const size_t space = line.rfind(' ');
+      if (space != std::string::npos && space > 0 &&
+          TextWidth(font, cjk, line.substr(space + 1) + s.substr(i, n)) <= width) {
+        const std::string carry = line.substr(space + 1) + s.substr(i, n);
+        line.resize(space);
+        flush();
+        line = carry;
+      } else {
+        flush();
+        line = s.substr(i, n);
+      }
+    } else {
+      line = std::move(next);
+    }
+    i += n;
+  }
+  if (!line.empty() && out.size() < max) flush();
+  return out;
+}
+
 }  // namespace
 
 std::string Panel::Text(const char* english) const { return locale_.Text(english); }
@@ -104,9 +226,17 @@ std::string Panel::Reason(const std::string& e) const {
   return Text(e.c_str());
 }
 
+void Panel::SetCjkFont(const CjkFont* cjk) {
+  cjk_ = cjk;
+  locale_.SetChineseFont(cjk && cjk->loaded());
+  dirty_ = true;
+  button_.clear();
+}
+
 void Panel::Init(const Font* font, std::string_view language, uint32_t seed) {
   font_ = font;
   locale_.Set(language);
+  locale_.SetChineseFont(cjk_ && cjk_->loaded());
   ResetSetup(seed);
   mode_ = Mode::kEdit;
   message_.clear();
@@ -526,7 +656,7 @@ const std::vector<uint32_t>& Panel::ButtonPicture(int* w, int* h, int remove, in
       static constexpr int kWhich[3] = {kOpenButton, kEditButton, kRemoveButton};
       // Widths in the frame's pixels (whole ones: clicks are tested there), drawn d times finer.
       auto width = [&](const std::string& s) {
-        return std::max(button_up_->w, int(float(font.Width(s)) / d + 0.999f) + 44);
+        return std::max(button_up_->w, int(float(TextWidth(&font, cjk_, s)) / d + 0.999f) + 44);
       };
       constexpr int gap = 6;
       int fw = 0;
@@ -542,8 +672,8 @@ const std::vector<uint32_t>& Panel::ButtonPicture(int* w, int* h, int remove, in
         const bool down = pressed == kWhich[i];
         DrawButtonArt(button_, tw, tx0, tx1 - tx0, down ? button_down_scaled_ : button_up_scaled_);
         const int shift = down ? int(d + 0.5f) : 0;  // the label sinks with the button
-        font.Draw(button_, tw, th, tx0 + (tx1 - tx0 - font.Width(label)) / 2 + shift,
-                  (th - font.Height()) / 2 + shift, label, ink, false);
+        TextDraw(&font, cjk_, button_, tw, th, tx0 + (tx1 - tx0 - TextWidth(&font, cjk_, label)) / 2 + shift,
+                 (th - font.Height()) / 2 + shift, label, ink, false);
         button_spans_.push_back({x0, x0 + bwi});
         x0 += bwi + gap;
       }
@@ -569,7 +699,7 @@ const std::vector<uint32_t>& Panel::ButtonPicture(int* w, int* h, int remove, in
       labels.push_back(remove == 2 ? std::pair{Text("Remove? Click again"), kWarn}
                                    : std::pair{Text("Remove random map"), kGold});
     }
-    auto width = [&](const std::string& s) { return (font_ ? font_->Width(s) : 8 * int(s.size())) + 28; };
+    auto width = [&](const std::string& s) { return (font_ ? TextWidth(font_, cjk_, s) : 8 * int(s.size())) + 28; };
     constexpr int gap = 8;
     int bw = 0;
     for (const auto& l : labels) bw += width(l.first) + (bw ? gap : 0);
@@ -583,7 +713,7 @@ const std::vector<uint32_t>& Panel::ButtonPicture(int* w, int* h, int remove, in
       c.Fill(x0, 0, x1, bh, kPlate);
       c.Frame(x0, 0, x1, bh, kEdge);
       c.Frame(x0 + 1, 1, x1 - 1, bh - 1, 0xFF000000);
-      if (font_) font_->Draw(button_, bw, bh, x0 + 14, 6, label, ink);
+      if (font_) TextDraw(font_, cjk_, button_, bw, bh, x0 + 14, 6, label, ink);
       button_spans_.push_back({x0, x1});
       x0 = x1 + gap;
     }
@@ -655,9 +785,11 @@ void Panel::Redraw() {
   }
   if (!font_) return;
   const int fh = font_->Height();
-  auto text = [&](int x, int y, const std::string& s, uint32_t ink) { font_->Draw(pic_, kW, kH, x, y, s, ink, false); };
+  auto text = [&](int x, int y, const std::string& s, uint32_t ink) {
+    TextDraw(font_, cjk_, pic_, kW, kH, x, y, s, ink, false);
+  };
   auto centred = [&](int x0, int x1, int y, const std::string& s, uint32_t ink) {
-    text(x0 + (x1 - x0 - font_->Width(s)) / 2, y, s, ink);
+    text(x0 + (x1 - x0 - TextWidth(font_, cjk_, s)) / 2, y, s, ink);
   };
   const bool edit = mode_ == Mode::kEdit;
   auto button = [&](int x0, int y0, int x1, const std::string& s, int id, bool on) {
@@ -679,10 +811,9 @@ void Panel::Redraw() {
     const uint32_t ink = on ? kInk : kDim;
     centred(x0, x0 + a, y0 + 4, "<", ink);
     centred(x1 - a, x1, y0 + 4, ">", ink);
-    std::string v = s;
-    while (v.size() > 1 && font_->Width(v) > x1 - x0 - 2 * a - 8) v.pop_back();
+    const std::string v = TextFit(font_, cjk_, s, x1 - x0 - 2 * a - 8);
     if (typing) {  // the number, then the caret; not typed in yet: marked, as what a key replaces
-      const int tw = font_->Width(v), tx = x0 + a + (x1 - x0 - 2 * a - tw) / 2;
+      const int tw = TextWidth(font_, cjk_, v), tx = x0 + a + (x1 - x0 - 2 * a - tw) / 2;
       if (!seed_typed_) c.Fill(tx - 2, y0 + 3, tx + tw + 2, y1 - 3, kMarked);
       text(tx, y0 + 4, v, kGold);
       c.Fill(tx + tw + 2, y0 + 4, tx + tw + 4, y1 - 4, kGold);
@@ -704,8 +835,7 @@ void Panel::Redraw() {
       const bool lit = i == chosen;
       c.Fill(a, y0, b, y1, lit ? kLit : edit ? kPlate : kPlateDim);
       c.Frame(a, y0, b, y1, lit ? kGold : edit ? kEdge : kDim);
-      std::string v = words[size_t(i)];
-      while (v.size() > 1 && font_->Width(v) > b - a - 6) v.pop_back();
+      const std::string v = TextFit(font_, cjk_, words[size_t(i)], b - a - 6);
       centred(a, b, y0 + 4, v, lit ? kGold : edit ? kInk : kDim);
       if (edit) hits_.push_back({a, y0, b, y1, (kChoice + row * 8 + i) * 4});
     }
@@ -719,9 +849,11 @@ void Panel::Redraw() {
   // the title in a bigger font of the game's (24, as its dialogs' titles)
   const Font* title_font = button_fonts_.size() > 2 && button_fonts_[2] ? button_fonts_[2] : font_;
   {
-    std::string s = editing_.empty() ? Text("Random map") : Text("Edit") + " " + editing_;
-    while (s.size() > 1 && title_font->Width(s) > kSetupW - 60) s.pop_back();
-    title_font->Draw(pic_, kW, kH, (kSetupW - title_font->Width(s)) / 2, kBorder + 6, s, kGold, false);
+    const std::string s =
+        TextFit(title_font, cjk_, editing_.empty() ? Text("Random map") : Text("Edit") + " " + editing_,
+                kSetupW - 60);
+    TextDraw(title_font, cjk_, pic_, kW, kH, (kSetupW - TextWidth(title_font, cjk_, s)) / 2, kBorder + 6, s,
+             kGold, false);
   }
   const int row_h = fh + 16;  // a row of options and the gap under it
   int y = kBorder + 6 + title_font->Height() + 6;
@@ -738,8 +870,7 @@ void Panel::Redraw() {
     c.Frame(vx, y, vr, y1, lit ? kGold : any_templates ? kEdge : kDim);
     c.Frame(vr - a, y, vr, y1, lit ? kGold : any_templates ? kEdge : kDim);
     const uint32_t ink = lit ? kGold : any_templates ? kInk : kDim;
-    std::string v = Text(name.c_str());
-    while (v.size() > 1 && font_->Width(v) > vr - vx - a - 16) v.pop_back();
+    const std::string v = TextFit(font_, cjk_, Text(name.c_str()), vr - vx - a - 16);
     text(vx + 10, y + 4, v, ink);
     // the arrow: a small triangle pointing down
     for (int k = 0; k < 5; ++k) c.Fill(vr - a / 2 - 5 + k, y + 8 + k, vr - a / 2 + 6 - k, y + 9 + k, ink);
@@ -832,19 +963,13 @@ void Panel::Redraw() {
   }
   // The message line (two at most), then the buttons.
   y += 2;
-  std::string line = message_.empty() && maybe_rows
-                         ? Text("Rows with \"?\": in the game if the seed gives that many players.")
-                         : message_,
-              rest;
-  while (font_->Width(line) > kSetupW - 40) {
-    const size_t cut = line.rfind(' ');
-    if (cut == std::string::npos) break;
-    rest = line.substr(cut) + rest;
-    line.resize(cut);
-  }
+  const std::string line = message_.empty() && maybe_rows
+                               ? Text("Rows with \"?\": in the game if the seed gives that many players.")
+                               : message_;
   const uint32_t ink = message_error_ && !message_.empty() ? kWarn : kInk;
-  centred(0, kSetupW, y, line, ink);
-  if (!rest.empty()) centred(0, kSetupW, y + fh + 2, rest.substr(1), ink);
+  const std::vector<std::string> message_lines = WrapText(font_, cjk_, line, kSetupW - 40, 2);
+  for (size_t i = 0; i < message_lines.size(); ++i)
+    centred(0, kSetupW, y + int(i) * (fh + 2), message_lines[i], ink);
   // The panel's own buttons: the game's big text button (as the scenario dialog's Begin and
   // Back), plain plates without its art.
   const bool art = !button_fonts_.empty() && button_fonts_[0] && button_up_ && button_up_->w > 0;
@@ -853,8 +978,8 @@ void Panel::Redraw() {
     if (!art) return button(x0, by, x1, s, id, true);
     DrawButtonArt(pic_, kW, x0, x1 - x0, *button_up_, by);
     const Font& f = *button_fonts_[0];
-    f.Draw(pic_, kW, kH, x0 + (x1 - x0 - f.Width(s)) / 2, by + (button_up_->h - f.Height()) / 2, s, 0xFF3C2410,
-           false);
+    TextDraw(&f, cjk_, pic_, kW, kH, x0 + (x1 - x0 - TextWidth(&f, cjk_, s)) / 2,
+             by + (button_up_->h - f.Height()) / 2, s, 0xFF3C2410, false);
     hits_.push_back({x0, by, x1, by + button_up_->h, id * 4 + 2});
   };
   if (mode_ == Mode::kEdit) {
@@ -887,8 +1012,7 @@ void Panel::Redraw() {
       const bool fits = t.Fits(random ? 0 : int(setup_.players.size()), setup_.random_size ? 0 : setup_.size);
       const bool chosen = t.name == now;
       if (chosen) c.Fill(ix, iy, ix + cw - 4, iy + ih - 1, kLit), c.Frame(ix, iy, ix + cw - 4, iy + ih - 1, kGold);
-      std::string v = Text(t.name.c_str());
-      while (v.size() > 1 && font_->Width(v) > cw - 16) v.pop_back();
+      const std::string v = TextFit(font_, cjk_, Text(t.name.c_str()), cw - 16);
       text(ix + 8, iy + 3, v, chosen ? kGold : fits ? kInk : kDim);
       hits_.push_back({ix, iy, ix + cw - 4, iy + ih, -(i + 1)});  // (dim: chosen, the players and size set for it)
     }
@@ -900,32 +1024,13 @@ void Panel::Redraw() {
 void Panel::DrawCard(std::vector<uint32_t>& px, int x0, int x1) {
   Canvas c{px, kW, kH};
   const int fh = font_->Height();
-  auto text = [&](int x, int y, const std::string& s, uint32_t ink) { font_->Draw(px, kW, kH, x, y, s, ink, false); };
-  auto fit = [&](std::string s, int width) {
-    while (s.size() > 1 && font_->Width(s) > width) s.pop_back();
-    return s;
+  auto text = [&](int x, int y, const std::string& s, uint32_t ink) {
+    TextDraw(font_, cjk_, px, kW, kH, x, y, s, ink, false);
   };
-  // Lines of at most `width` (cut at spaces), `max` of them at most.
+  auto fit = [&](std::string s, int width) { return TextFit(font_, cjk_, std::move(s), width); };
+  // Lines of at most `width`, `max` of them at most (Chinese: between characters).
   auto wrap = [&](const std::string& s, int width, size_t max, const Font* f = nullptr) {
-    if (!f) f = font_;
-    std::vector<std::string> lines;
-    std::string line;
-    size_t i = 0;
-    while (i < s.size() && lines.size() < max) {
-      size_t j = s.find(' ', i);
-      if (j == std::string::npos) j = s.size();
-      const std::string word = s.substr(i, j - i);
-      const std::string next = line.empty() ? word : line + " " + word;
-      if (!line.empty() && f->Width(next) > width) {
-        lines.push_back(line);
-        line = word;
-      } else {
-        line = next;
-      }
-      i = j + 1;
-    }
-    if (!line.empty() && lines.size() < max) lines.push_back(line);
-    return lines;
+    return WrapText(f ? f : font_, cjk_, s, width, max);
   };
   // A section's title in a bigger font of the game's (20), a line after it to the right edge.
   const Font* hfont = button_fonts_.size() > 1 && button_fonts_[1] ? button_fonts_[1] : font_;  // (22)
@@ -935,8 +1040,8 @@ void Panel::DrawCard(std::vector<uint32_t>& px, int x0, int x1) {
   // in the middle of its section (x to the card's right edge), a line each side
   auto heading_at = [&](int x, int y, const char* s) {
     const std::string t = Text(s);
-    const int r = x1 - 14, tw = hfont->Width(t), tx = x + (r - x - tw) / 2;
-    hfont->Draw(px, kW, kH, tx, y, t, kGold, false);
+    const int r = x1 - 14, tw = TextWidth(hfont, cjk_, t), tx = x + (r - x - tw) / 2;
+    TextDraw(hfont, cjk_, px, kW, kH, tx, y, t, kGold, false);
     c.Fill(x, y + hh / 2, tx - 8, y + hh / 2 + 1, kDim);
     c.Fill(tx + tw + 8, y + hh / 2, r, y + hh / 2 + 1, kDim);
   };
@@ -962,8 +1067,8 @@ void Panel::DrawCard(std::vector<uint32_t>& px, int x0, int x1) {
     else
     {
       const Font* big = !button_fonts_.empty() && button_fonts_.back() ? button_fonts_.back() : font_;
-      big->Draw(px, kW, kH, px0 + 3 + (ps - big->Width("?")) / 2, py0 + 3 + (ps - big->Height()) / 2, "?", kInk,
-                false);
+      TextDraw(big, cjk_, px, kW, kH, px0 + 3 + (ps - TextWidth(big, cjk_, "?")) / 2,
+               py0 + 3 + (ps - big->Height()) / 2, "?", kInk, false);
     }
     c.Ring(cx, cy, r - 1, r + 3, kPlayerColour[card_player_]);
   }
@@ -971,7 +1076,7 @@ void Panel::DrawCard(std::vector<uint32_t>& px, int x0, int x1) {
   const int col = px0 + 3 + ps / 2, col_w = kCardHead - 8;
   auto under = [&](int y, const std::string& s, uint32_t ink) {
     const std::string v = fit(s, col_w);
-    text(col - font_->Width(v) / 2, y, v, ink);
+    text(col - TextWidth(font_, cjk_, v) / 2, y, v, ink);
   };
   under(py0 + ps + 12, hero ? hero->name : Text("Random hero"), kGold);
   std::string who = faction >= 0 ? Text(kFactionWords[faction]) : Text("Random faction");
@@ -1007,7 +1112,7 @@ void Panel::DrawCard(std::vector<uint32_t>& px, int x0, int x1) {
     for (size_t k = 0; k < n; ++k) {
       icons.push_back(art_ ? art_->SkillIcon(skills[k]) : nullptr);
       names.push_back(fit(art_ ? art_->SkillName(skills[k]) : skills[k], (sr - sx0) / int(n) - 6));
-      widths.push_back(std::max(icons[k] ? icons[k]->w : 0, font_->Width(names[k])));
+      widths.push_back(std::max(icons[k] ? icons[k]->w : 0, TextWidth(font_, cjk_, names[k])));
       total += widths[k];
     }
     const int gap = n > 1 ? (sr - sx0 - total) / int(n - 1) : 0;
@@ -1015,7 +1120,7 @@ void Panel::DrawCard(std::vector<uint32_t>& px, int x0, int x1) {
     for (size_t k = 0; k < n; ++k) {
       if (n > 1 && k + 1 == n) ix = sr - widths[k];  // (exactly at the right edge)
       if (icons[k]) c.Blit(*icons[k], ix + (widths[k] - icons[k]->w) / 2, iy);
-      text(ix + (widths[k] - font_->Width(names[k])) / 2, iy + 54, names[k], kInk);
+      text(ix + (widths[k] - TextWidth(font_, cjk_, names[k])) / 2, iy + 54, names[k], kInk);
       ix += widths[k] + gap;
     }
   }
@@ -1033,7 +1138,7 @@ void Panel::DrawCard(std::vector<uint32_t>& px, int x0, int x1) {
       text(cx + 38, cy + 5, fit(Text(HeroArt::kStatTitles[k]), cell - 38 - 40), kInk);
       std::string v = st[size_t(k)] < 0 ? std::string("-") : std::to_string(st[size_t(k)]);
       if (k == 6 && st[size_t(k)] >= 0) v += "-" + std::to_string(HeroArt::kDamageHigh);  // damage: low-high
-      text(cx + cell - 14 - font_->Width(v), cy + 5, v, st[size_t(k)] < 0 ? kDim : kGold);
+      text(cx + cell - 14 - TextWidth(font_, cjk_, v), cy + 5, v, st[size_t(k)] < 0 ? kDim : kGold);
     }
     y += 3 * row + 4;
   }
@@ -1103,7 +1208,7 @@ void Panel::DrawCard(std::vector<uint32_t>& px, int x0, int x1) {
   bio_scroll_ = std::clamp(bio_scroll_, 0, bio_max_);
   bio_x0_ = x0, bio_y0_ = y, bio_x1_ = x1, bio_y1_ = y + visible * bh;
   for (int i = 0; i < visible && bio_scroll_ + i < int(lines.size()); ++i)
-    bfont->Draw(px, kW, kH, x0 + 14, y + i * bh, lines[size_t(bio_scroll_ + i)], kInk, false);
+    TextDraw(bfont, cjk_, px, kW, kH, x0 + 14, y + i * bh, lines[size_t(bio_scroll_ + i)], kInk, false);
   if (bio_max_) {  // the bar: ▲ at the top, ▼ at the bottom, the part shown between
     const int bx0 = x1 - 14 - bar, bx1 = x1 - 14, by0 = y, by1 = y + visible * bh;
     c.Fill(bx0, by0, bx1, by1, kPlateDim);

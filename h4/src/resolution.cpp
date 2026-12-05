@@ -1474,10 +1474,6 @@ void UpdateMenuOverlays(::recomp::Ctx& c) {
   const int menu_x = Wide() ? lay.l + kLayoutW - 14 : int(Rd32(kScreenW)) - 14;
   const int menu_y = Wide() ? lay.t + 14 : 14;
   const int menu_left = Wide() ? lay.l + 14 : 14;
-  // The settings gear: at the main menu's top right; during play at the top centre (the game's
-  // own buttons are in the top right corner there). Its panel takes the clicks it gets before the
-  // game (menu_button.h), so it can be opened anywhere.
-  if (!menu) h4::ShowLanguageButton(true, int(Rd32(kScreenW)) / 2 + 20, 14);
 
   const Rect r = dialog ? RectOf(dialog) : Rect{0, 0, 0, 0};
   std::string open;
@@ -1488,7 +1484,16 @@ void UpdateMenuOverlays(::recomp::Ctx& c) {
     ReadMapFolder(c, dialog);
   }
   if (dialog && h4::IsRandomMapsFolder(MapFolder(dialog))) NewestFirst(c, dialog);
+  // The settings gear: at the main menu's top right; during play at the top centre (the game's
+  // own buttons are in the top right corner there); over the scenario list at the top right too,
+  // where the list's frame is not. Its panel takes the clicks it gets before the game
+  // (menu_button.h), so it can be opened anywhere. The gear and the generator's button share the
+  // presentation badge, so while the generator is up (the scenario list) the gear is drawn in the
+  // notice overlay over the badge, and the two are both on screen.
+  const bool generator = h4::RandomMapShown();
   if (menu) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left);
+  else if (dialog) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left, generator);
+  else h4::ShowLanguageButton(true, int(Rd32(kScreenW)) / 2 + 20, 14, -1, generator);
 }
 
 void KeepWide(::recomp::Ctx& c) {

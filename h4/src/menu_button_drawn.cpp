@@ -1055,7 +1055,7 @@ void SetLanguageChoice(const std::string& lang, const std::string& saved_path) {
   g_game_lang = lang.empty() ? "en" : lang.substr(0, lang.find('-'));
 }
 
-void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
+void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool notice) {
   // The window's size, before g_mu: SDL's video calls go to the main thread in the browser, which
   // may be waiting in OnInput for g_mu.
   int ww = 0, wh = 0;
@@ -1225,14 +1225,30 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/) {
     }
   }
   static uint64_t given = 0;  // the panel's drawing last given to the frame
+  static bool in_notice = false;  // where what was given last went (false: the badge)
+  if (g_shown_pic && in_notice != notice) {
+    // Given to the other overlay: the generator took the badge (or gave it back). The badge is
+    // left to it; the notice is ours alone, so it is hidden.
+    if (in_notice) recomp::gfx::SetPresentNoticePos(0, 0, false);
+    g_shown_pic = nullptr;  // (given to the overlay it goes to, in this pass)
+  }
+  in_notice = notice;
+  auto give = [notice](const uint32_t* argb, int w, int h) {
+    if (notice) recomp::gfx::SetPresentNotice(argb, w, h);
+    else recomp::gfx::SetPresentBadge(argb, w, h);
+  };
+  auto place = [notice](int x, int y, bool shown) {
+    if (notice) recomp::gfx::SetPresentNoticePos(x, y, shown);
+    else recomp::gfx::SetPresentBadgePos(x, y, shown);
+  };
   const uint64_t now = pic == &g_gear ? 0 : g_panel.version();
   bool wake = pic != g_shown_pic || g_resized.exchange(false);
   if (pic && (pic != g_shown_pic || now != given)) {
-    recomp::gfx::SetPresentBadge(pic->argb.data(), pic->w, pic->h);
+    give(pic->argb.data(), pic->w, pic->h);
     given = now;
     wake = true;
   }
-  if (pic || g_shown_pic) recomp::gfx::SetPresentBadgePos(fx, fy, pic != nullptr);
+  if (pic || g_shown_pic) place(fx, fy, pic != nullptr);
   {  // The badge moved (the menu's top right and the play's top centre): show it there now, not at
      // the game's next frame (a menu that idles never draws one, so the old one would stay).
     static int shown_fx = -1, shown_fy = -1;

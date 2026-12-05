@@ -30,6 +30,10 @@ bool CanSignInToGog();
 // readable until EndPickedFiles) and the file's own name.
 struct PickedFile {
   std::string path, name;
+  // Android: the picked document's own file descriptor. Shared storage's permissions are the
+  // provider's, not the app's (opening /proc/self/fd/N would be refused with EACCES), so the
+  // archive is read from this descriptor instead. -1 where a path is enough.
+  int fd = -1;
 };
 // Lets the player pick files (several at once): shows the system's picker
 // and returns at once (false if it cannot be shown); then PickedFiles is

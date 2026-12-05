@@ -15,4 +15,9 @@ namespace h4::install {
 bool UnzipFile(const std::string& zip, const std::string& dest_dir,
                const std::function<bool(uint64_t, uint64_t)>& progress, std::string* error);
 
+// The same, from a file descriptor the app already holds open (Android: the picker's document).
+// The descriptor is duplicated; the caller's own stays theirs to close.
+bool UnzipFd(int fd, const std::string& dest_dir,
+             const std::function<bool(uint64_t, uint64_t)>& progress, std::string* error);
+
 }  // namespace h4::install

@@ -304,7 +304,7 @@ class Installer {
     if (autostart_ == "files-fd") setenv("H4_TEST_FDS", "1", 1), autostart_ = "files";
     if (autostart_ == "files") OnPress(kFiles);
     if (autostart_ == "gog") OnPress(kGog);
-    if (autostart_.rfind("zip:", 0) == 0) StartZipImport(autostart_.substr(4));  // test: that archive
+    if (autostart_.rfind("zip:", 0) == 0) StartZipImport(PickedFile{autostart_.substr(4), ""});  // test: that archive
     if (autostart_.rfind("folder:", 0) == 0) {  // test: that folder as if picked (desktop)
       const std::string root = autostart_.substr(7);
       std::vector<PickedFile> files;
@@ -510,18 +510,23 @@ class Installer {
   // Unpacks `archive` into <files>/game. The archive may hold the game's own folder (one folder
   // with h4mod.exe or heroes4.exe in it): that folder's files are put at the top, so the game is
   // found in <files>/game either way.
-  void StartZipImport(const std::string& archive) {
+  void StartZipImport(const PickedFile& file) {
     const std::string dest = files_ + "/game";
-    fprintf(stderr, "installer: unpacking %s into %s\n", archive.c_str(), dest.c_str());
+    const std::string archive = file.path;
+    const int fd = file.fd;
+    fprintf(stderr, "installer: unpacking %s (fd %d) into %s\n", archive.c_str(), fd, dest.c_str());
     RemoveTree(dest);
-    Start([this, archive, dest](Task* t, std::string* error) -> bool {
+    Start([this, archive, fd, dest](Task* t, std::string* error) -> bool {
       t->SetPhase("Opening the archive");
-      if (!UnzipFile(archive, dest, [t](uint64_t done, uint64_t total) {
-            t->done = done;
-            t->total = total;
-            return !t->cancel;
-          }, error))
-        return false;
+      const auto progress = [t](uint64_t done, uint64_t total) {
+        t->done = done;
+        t->total = total;
+        return !t->cancel;
+      };
+      // Shared storage: the descriptor the picker gave, not its path (see PickedFile::fd).
+      const bool unpacked =
+          fd >= 0 ? UnzipFd(fd, dest, progress, error) : UnzipFile(archive, dest, progress, error);
+      if (!unpacked) return false;
       auto has_game = [](const std::string& dir) {
         std::error_code ec;
         for (const char* exe : {"h4mod.exe", "heroes4.exe"})
@@ -571,7 +576,7 @@ class Installer {
       picking_zip_ = false;
       picked_ = true;
       own_installer_.clear();  // picked: the player's archive, where they keep it
-      StartZipImport(files[0].path);
+      StartZipImport(files[0]);
       return;
     }
     if (picking_folder_) {

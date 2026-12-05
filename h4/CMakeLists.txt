@@ -47,7 +47,7 @@ if(TARGET h4_lifted)
   # The random map generator (New Game > Scenario > Random map): a port of Tihomir Ivanov's
   # homm4-random-map-generator. Its floating point is kept to plain IEEE operations (no fused
   # multiply-add) so a seed makes the same map on every target.
-  set(_h4_random_map src/random_map/bodies.cpp src/random_map/catalog.cpp src/random_map/container.cpp
+  set(_h4_random_map src/random_map/bodies.cpp src/random_map/catalog.cpp src/random_map/cjk.cpp src/random_map/container.cpp
       src/random_map/font.cpp src/random_map/generator.cpp src/random_map/objects.cpp
       src/random_map/hero_card.cpp src/random_map/locale.cpp src/random_map/map_settings.cpp src/random_map/panel.cpp src/random_map/art.cpp
       src/random_map/resources.cpp src/random_map/scenario.cpp
