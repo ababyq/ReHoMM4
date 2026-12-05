@@ -73,15 +73,15 @@ be no Android version at all.
 
 - Download the latest `reHoMM4-vX.Y.Z-android_arm64.apk` from
   [Releases](https://github.com/ababyq/ReHoMM4/releases) (the game data archive is on
-  [Baidu Netdisk](https://pan.baidu.com/s/14xvNJAJLXsd5gxjzU_MshQ?pwd=6666), code `6666`, see
+  [Baidu Netdisk](https://pan.baidu.com/s/1ElN3RCxK6yii7NCSOnMHBw?pwd=6666), code `6666`, see
   the next section);
 - Allow installing from unknown sources (the APK is debug-signed).
 
 ### 2. The game data (about 1 GB, once)
 
-The data archive (`reHoMM4-data-eqmod.zip`, about 1.04 GB, ~1 GB unpacked):
+The data archive (`reHoMM4-data-eqmod-utf8.zip`, about 1.04 GB, ~1 GB unpacked):
 
-- **Baidu Netdisk**: [reHoMM4-data-eqmod.zip](https://pan.baidu.com/s/14xvNJAJLXsd5gxjzU_MshQ?pwd=6666),
+- **Baidu Netdisk**: [reHoMM4-data-eqmod-utf8.zip](https://pan.baidu.com/s/1ElN3RCxK6yii7NCSOnMHBw?pwd=6666),
   extraction code `6666` (about 1.04 GB; install it with "Import a data archive (.zip)");
 - or make a zip from your GOG copy plus the 东方卷轴 mod (see below).
 
