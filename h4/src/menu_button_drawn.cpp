@@ -1008,7 +1008,7 @@ const Cheat kCheatHero[] = {
     {"nwcGoSolo", "Auto play", "自动游戏"},
     {"nwcAres", "Win combat", "赢得战斗"},
     {"nwcAchilles", "Lose combat", "战斗失败"},
-    {"nwcImAGod", "Cheat menu", "作弊菜单"},
+    {"nwcImAGod", "Cheat menu", "金手指菜单"},
 };
 
 // The hero's army.
@@ -1045,18 +1045,34 @@ const Cheat kCheatItems[] = {
 
 // The chat command typed by the app: TAB (the game's chat line), the code, Enter, as the events
 // SDL gives the game (its text input goes to that line, not to a panel: the panel closes first).
+// The cheat's keys go into the game one at a time: the game opens its chat on TAB and only then
+// reads what is typed, so the letters cannot arrive in the same batch as the TAB (that batch of
+// events is drained and translated before the game runs). SDL's timer fires on this thread while
+// events are pumped, so each tick just pushes the next key.
+std::vector<SDL_Event> g_say;
+size_t g_say_at = 0;
+SDL_TimerID g_say_timer = 0;
+
+Uint32 SDLCALL SayTick(void* /*data*/, SDL_TimerID /*timer*/, Uint32 /*interval*/) {
+  if (g_say_at >= g_say.size()) {
+    g_say.clear();
+    g_say_at = 0;
+    g_say_timer = 0;
+    return 0;
+  }
+  SDL_PushEvent(&g_say[g_say_at++]);
+  return 40;
+}
+
 void CheatSay(const std::string& code) {
   Close();
   g_shown_pic = nullptr;  // (given to the frame again: the gear or the notice)
-  // The keys go in as SDL's own would (a phone's keyboard is the same): the port turns them
-  // into the game's WM_KEYDOWN/WM_CHAR through TranslateMessage, so the text is typed one key
-  // at a time, capitals with Shift. (SDL_EVENT_TEXT_INPUT would only reach a game that uses
-  // SDL2's text input itself, which this one does not.)
   uint32_t win = 0;
   if (SDL_Window** ws = SDL_GetWindows(nullptr)) {
     if (ws[0]) win = SDL_GetWindowID(ws[0]);
     SDL_free(ws);
   }
+  g_say.clear();
   auto key = [win](SDL_Scancode sc, SDL_Keycode k, bool down, SDL_Keymod mod) {
     SDL_Event e{};
     e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
@@ -1066,7 +1082,7 @@ void CheatSay(const std::string& code) {
     e.key.down = down;
     e.key.repeat = false;
     e.key.mod = mod;
-    SDL_PushEvent(&e);
+    g_say.push_back(e);
   };
   key(SDL_SCANCODE_TAB, SDLK_TAB, true, SDL_KMOD_NONE);
   key(SDL_SCANCODE_TAB, SDLK_TAB, false, SDL_KMOD_NONE);
@@ -1076,17 +1092,16 @@ void CheatSay(const std::string& code) {
     if (lower < 'a' || lower > 'z') continue;
     const SDL_Keycode k = SDL_Keycode(SDLK_A + (lower - 'a'));
     SDL_Keymod mod = SDL_KMOD_NONE;
-    SDL_Scancode sc = SDL_GetScancodeFromKey(k, &mod);
-    if (upper) {
-      key(SDL_SCANCODE_LSHIFT, SDLK_LSHIFT, true, SDL_KMOD_LSHIFT);
-      mod = SDL_KMOD_LSHIFT;
-    }
+    const SDL_Scancode sc = SDL_GetScancodeFromKey(k, &mod);
+    if (upper) key(SDL_SCANCODE_LSHIFT, SDLK_LSHIFT, true, SDL_KMOD_LSHIFT);
     key(sc, k, true, mod);
     key(sc, k, false, mod);
     if (upper) key(SDL_SCANCODE_LSHIFT, SDLK_LSHIFT, false, SDL_KMOD_NONE);
   }
   key(SDL_SCANCODE_RETURN, SDLK_RETURN, true, SDL_KMOD_NONE);
   key(SDL_SCANCODE_RETURN, SDLK_RETURN, false, SDL_KMOD_NONE);
+  g_say_at = 0;
+  if (!g_say_timer) g_say_timer = SDL_AddTimer(40, SayTick, nullptr);
   std::fprintf(stderr, "h4: cheat: %s\n", code.c_str());
 }
 
