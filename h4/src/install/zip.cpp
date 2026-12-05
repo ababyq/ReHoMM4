@@ -279,8 +279,65 @@ bool UnzipFd(int fd, const std::string& dest_dir,
     *error = "The archive could not be opened.";
     return false;
   }
-  const bool ok = UnzipOpened(f, dest_dir, progress, error);
+  if (Seek(f, 0) == 0) {
+    const bool ok = UnzipOpened(f, dest_dir, progress, error);
+    std::fclose(f);
+    return ok;
+  }
   std::fclose(f);
+  // A picker whose document is a stream (a cloud drive's copy, a pipe) can only be read once,
+  // forward: the central directory is at the end, so copy the stream to a file first, then unpack
+  // that. (Shared storage's own picks are seekable and take the path above.)
+  const std::string tmp = dest_dir + ".import.tmp";
+  std::FILE* out = std::fopen(tmp.c_str(), "wb");
+  if (!out) {
+    *error = "The archive could not be copied to the device (is there space left?).";
+    return false;
+  }
+#if defined(_WIN32)
+  const int again = _dup(fd);
+  std::FILE* in = again < 0 ? nullptr : _fdopen(again, "rb");
+#else
+  const int again = dup(fd);
+  std::FILE* in = again < 0 ? nullptr : fdopen(again, "rb");
+#endif
+  bool copied = in != nullptr;
+  uint64_t copied_bytes = 0;
+  std::vector<uint8_t> buf(64 * 1024);
+  while (copied) {
+    const size_t n = std::fread(buf.data(), 1, buf.size(), in);
+    if (n == 0) break;
+    if (std::fwrite(buf.data(), 1, n, out) != n) {
+      copied = false;
+      break;
+    }
+    copied_bytes += n;
+    if (progress && !progress(copied_bytes, 0)) {  // 0: its size is not known before the end
+      copied = false;
+      *error = "Cancelled.";
+      break;
+    }
+  }
+  if (in) {
+    if (std::ferror(in)) copied = false;
+    std::fclose(in);
+  }
+  std::fclose(out);
+  if (!copied) {
+    std::remove(tmp.c_str());
+    if (error->empty()) *error = "The archive could not be copied to the device (is there space left?).";
+    return false;
+  }
+  fprintf(stderr, "installer: the archive is a stream (%llu bytes); copied it to unpack\n",
+          static_cast<unsigned long long>(copied_bytes));
+  bool ok = false;
+  if (std::FILE* g = std::fopen(tmp.c_str(), "rb")) {
+    ok = UnzipOpened(g, dest_dir, progress, error);
+    std::fclose(g);
+  } else {
+    *error = "The archive could not be opened.";
+  }
+  std::remove(tmp.c_str());
   return ok;
 }
 

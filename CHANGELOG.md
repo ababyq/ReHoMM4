@@ -2,6 +2,21 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.5
+
+The installer survives what phones actually hand it: a failed import no longer leaves a half
+unpacked game behind, and an archive opened from a cloud drive (a stream, not a file) is copied
+first and then unpacked.
+
+**Fixed / 修复**
+
+- 导入中途失败（空间不足、压缩包损坏、选错文件）不再留下半个 `game` 目录：失败的导入会清掉
+  已经解出的内容，下次启动重新给出安装界面，而不是拿一个不完整的游戏去启动。
+- 从云盘（百度网盘等）直接选择压缩包时，系统给出的是流而不是文件，读取失败并报「压缩包无法读取」；
+  现在先把流复制成临时文件再解包，读完即删。
+- 启动时只把含有 `h4mod.exe`/`heroes4.exe` 的目录当作游戏：半截的 `game` 目录会被识别并提示重新
+  安装（日志写明「is there but holds no game」）。
+
 ## 0.6.4
 
 The 0.6.3 APK was built with a stale version string, so it kept offering 0.6.3 as an update to

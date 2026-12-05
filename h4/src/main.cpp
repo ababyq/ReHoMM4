@@ -539,6 +539,12 @@ std::string MobileSetup() {
     std::fflush(stdout);
     return game;
   };
+  // A game folder is only usable when the game's launcher is in it: an import that failed half way
+  // leaves a half unpacked folder, and the app must offer the installer again instead of failing to
+  // start that.
+  auto usable = [](const std::string& dir) {
+    return IsDir(dir) && (IsFile(dir + "/h4mod.exe") || IsFile(dir + "/heroes4.exe"));
+  };
   // The portable Windows release is unpacked directly into an existing GOG
   // installation, so its launcher and heroes4.exe are siblings.
 #if defined(H4_WINDOWS_APP)
@@ -548,9 +554,12 @@ std::string MobileSetup() {
   const char* lang = std::getenv("H4_LANG");
   const std::string own = lang && *lang && std::strcmp(lang, "en") ? std::string("game-") + lang : "";
   for (const std::string& d : {own, std::string("game")}) {
-    if (!d.empty() && IsDir(files + "/" + d)) {
+    if (!d.empty() && usable(files + "/" + d)) {
       return use_game(files + "/" + d);
     }
+    if (!d.empty() && IsDir(files + "/" + d))
+      std::printf("h4: %s/%s is there but holds no game (an unfinished import?); the installer is offered\n",
+                  files.c_str(), d.c_str());
 #if defined(H4_SWITCH_APP)
     if (!d.empty()) std::printf("h4: looked for the game in %s/%s: %s\n", files.c_str(), d.c_str(), WhatIs(files + "/" + d).c_str());
 #endif
@@ -562,7 +571,7 @@ std::string MobileSetup() {
   install_files = WindowsStorageDir();
   if (install_files != files) {
     for (const std::string& d : {own, std::string("game")})
-      if (!d.empty() && IsDir(install_files + "/" + d)) return use_game(install_files + "/" + d);
+      if (!d.empty() && usable(install_files + "/" + d)) return use_game(install_files + "/" + d);
   }
 #endif
   // No game yet: the in-app installer (GOG.com download or GOG's offline installer). Where it

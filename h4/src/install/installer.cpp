@@ -526,7 +526,10 @@ class Installer {
       // Shared storage: the descriptor the picker gave, not its path (see PickedFile::fd).
       const bool unpacked =
           fd >= 0 ? UnzipFd(fd, dest, progress, error) : UnzipFile(archive, dest, progress, error);
-      if (!unpacked) return false;
+      if (!unpacked) {
+        RemoveTree(dest);  // no half unpacked game left behind (it would be offered as the game)
+        return false;
+      }
       auto has_game = [](const std::string& dir) {
         std::error_code ec;
         for (const char* exe : {"h4mod.exe", "heroes4.exe"})
@@ -548,6 +551,7 @@ class Installer {
         }
       if (found.empty()) {
         *error = "The archive holds no game: no h4mod.exe or heroes4.exe in it.";
+        RemoveTree(dest);
         return false;
       }
       for (std::filesystem::directory_iterator it(found, ec), end; !ec && it != end; it.increment(ec)) {
@@ -555,11 +559,17 @@ class Installer {
         std::filesystem::rename(it->path(), to, ec);
         if (ec) {
           *error = "Could not lay out \"" + it->path().filename().string() + "\".";
+          RemoveTree(dest);
           return false;
         }
       }
       std::filesystem::remove(found, ec);
-      return has_game(dest);
+      if (!has_game(dest)) {
+        *error = "The archive holds no game: no h4mod.exe or heroes4.exe in it.";
+        RemoveTree(dest);
+        return false;
+      }
+      return true;
     }, dest);
   }
 
