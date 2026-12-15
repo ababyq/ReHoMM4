@@ -1,7 +1,7 @@
 #!/bin/bash
 # icon.sh <platform> <out>: the app icon for platforms/build.sh, made from
-# rehomm4.png. Its outer canvas is transparent; platform launchers apply
-# their own required masks/backgrounds where applicable.
+# rehomm4.png (an opaque square whose dark ground reaches the edges; platform
+# launchers apply their own required masks/backgrounds where applicable).
 #   ios <dir>        <dir>/Assets.xcassets with AppIcon (1024 px, opaque)
 #   android <dir>    <dir>: an adaptive launcher icon (extra res folder, platforms/android/package.sh)
 #   macos <file>     AppIcon .icns (16..1024 px, the macOS grid)
@@ -36,19 +36,18 @@ case "$P" in
 J
     echo "$A" ;;
   android)
-    # An adaptive icon (API 26+): the launcher masks it itself (a circle, a squircle...), so the
-    # square bitmap's black corners are gone. The round emblem is drawn in the mask's 72 dp circle
-    # of a 108 dp canvas, on the art's own dark ground; the legacy mipmaps keep the opaque square
-    # for the launchers older than that (they draw no mask).
+    # An adaptive icon (API 26+): the launcher masks it itself (a circle, a squircle...). The art
+    # is an opaque square, so the whole 108 dp canvas is filled with it and the launcher's mask
+    # rounds the corners; the legacy mipmaps keep the opaque square for the launchers older than
+    # that (they draw no mask).
     rm -rf "$OUT"; mkdir -p "$OUT/mipmap-anydpi-v26" "$OUT/values" "$OUT/drawable-xhdpi" "$OUT/drawable-nodpi"
     for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
       n="${d%:*}"; s="${d#*:}"
       mkdir -p "$OUT/mipmap-$n"
       sips -z "$s" "$s" "$HERE/ios/rehomm4-ios.png" --out "$OUT/mipmap-$n/ic_launcher.png" >/dev/null
     done
-    # 108 dp at xxxhdpi (432 px); the emblem 280 px (70 dp) in its middle, transparent around it.
-    resize_icon "$T/fg.png" 280
-    magick -size 432x432 xc:none "$T/fg.png" -gravity center -composite "$OUT/drawable-nodpi/ic_launcher_fg.png"
+    # 108 dp at xxxhdpi (432 px), the art edge to edge: the mask is the only rounding it gets.
+    sips -z 432 432 "$HERE/ios/rehomm4-ios.png" --out "$OUT/drawable-nodpi/ic_launcher_fg.png" >/dev/null
     cat > "$OUT/values/ic_launcher_bg.xml" <<'X'
 <?xml version="1.0" encoding="utf-8"?>
 <resources><color name="ic_launcher_bg">#1A1209</color></resources>

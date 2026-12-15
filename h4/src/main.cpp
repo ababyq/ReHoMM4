@@ -392,10 +392,20 @@ std::string MobileSetup() {
   MakeDirs(data + "/logs");
   MakeDirs(files);
   setenv("XDG_DATA_HOME", (data + "/data").c_str(), 0);
+#if defined(__ANDROID__)
+  // The phone's adb shell cannot read files the app owns: keep the log and the hang dumps
+  // world-readable so a test can look at them.
+  umask(0);
+#endif
   const std::string log = data + "/logs/h4.log";
   rename(log.c_str(), (log + ".1").c_str());  // the previous run's log survives one start
   int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd >= 0) {
+#if defined(__ANDROID__)
+    // The phone's adb shell reads this copy while testing (the files API gives the app's own
+    // files 0640 whatever the umask says).
+    fchmod(fd, 0644);
+#endif
     dup2(fd, 1);
     dup2(fd, 2);
     close(fd);
@@ -403,6 +413,12 @@ std::string MobileSetup() {
 #if defined(__EMSCRIPTEN__)
   // Every line at once (a file is otherwise written in blocks): a game that hangs in the browser
   // leaves its last lines in the log.
+  setvbuf(stdout, nullptr, _IOLBF, 0);
+  setvbuf(stderr, nullptr, _IOLBF, 0);
+#endif
+#if defined(__ANDROID__)
+  // The same on a phone: a crash or a hang there would otherwise lose every buffered line and
+  // leave only the first block of the log.
   setvbuf(stdout, nullptr, _IOLBF, 0);
   setvbuf(stderr, nullptr, _IOLBF, 0);
 #endif

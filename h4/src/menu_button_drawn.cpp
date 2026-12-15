@@ -258,15 +258,19 @@ bool OnEvent(void*, SDL_Event* e) {
   const bool right = e->button.button == SDL_BUTTON_RIGHT;
   if (e->button.button != SDL_BUTTON_LEFT && !(right && g_open)) return true;
   if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-    if (g_open && !right) {
-      g_pressed = true;
-      g_press_x = x, g_press_y = y;
-      g_down = true, g_down_x = x, g_down_y = y;
-      g_swipe_used = false, g_swipe_dy = 0;
+    if (g_open) {
+      g_down = true;  // (a click needs its press: see the release below)
+      if (!right) {
+        g_pressed = true;
+        g_press_x = x, g_press_y = y;
+        g_down_x = x, g_down_y = y;
+        g_swipe_used = false, g_swipe_dy = 0;
+      }
     }
     return true;
   }
   g_released = true;
+  const bool pressed = g_down;  // (pressed while the panel is open)
   g_down = false;
   if (g_swipe_used) {  // (it scrolled the panel: not a click)
     g_swipe_used = false, g_swipe_dy = 0;
@@ -274,7 +278,10 @@ bool OnEvent(void*, SDL_Event* e) {
     return true;
   }
   g_point_ms = 0;  // (no tooltip after a click, until the pointer moves)
-  if (in || g_open) {  // (a click elsewhere closes the panel)
+  // A click is a press and its release. A pen's or a finger's tap can come as two pairs (the mouse
+  // SDL makes of the touch, and the touch itself again): the second release, with the panel just
+  // opened by the first click and no press of its own, would close it again at once.
+  if ((in || g_open) && (!g_open || pressed)) {  // (a click elsewhere closes the panel)
     g_clicked = true;
     g_click_right = right;
     g_click_x = x;
