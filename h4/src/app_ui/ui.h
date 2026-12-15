@@ -40,8 +40,9 @@ class Ui {
   const char* T(const char* english) const;
   const std::string& lang() const { return lang_; }
   int width() const { return w_; }
-  int left() const { return S(kBorder) + S(kPad); }
-  int right() const { return w_ - S(kBorder) - S(kPad); }
+  // The rows' left and right edges: the panel's, or the column's they are in (BeginColumns).
+  int left() const { return col_ == 0 ? col_l_ : col_ == 1 ? col_mid_ + col_gap_ : S(kBorder) + S(kPad); }
+  int right() const { return col_ == 0 ? col_mid_ : col_ == 1 ? col_r_ : w_ - S(kBorder) - S(kPad); }
   // A design size in the panel's pixels (UiPercent).
   int S(int v) const { return (v * percent_ + 50) / 100; }
   float Sf(float v) const { return v * float(percent_) / 100.0f; }
@@ -77,6 +78,20 @@ class Ui {
   void Close(std::function<void()> close);
   void Gap(int pixels) { y += pixels; }
 
+  // A row of tabs across the panel, `selected` lit: the settings' sections (Basics, Saved games,
+  // Cheats, Random map); `pick` with the tab clicked.
+  void Tabs(const std::vector<std::string>& names, int selected, std::function<void(int)> pick);
+  // A row: `label` at the left, `chosen` in a small plate at the right (`click`); for a setting
+  // whose choice opens a panel of its own (the backup's kind).
+  void Choice(const std::string& label, const std::string& chosen, std::function<void()> click);
+  // Two columns from here down (the left one `left_width` design pixels wide, `gap` between them):
+  // rows go in the left one, then after NextColumn in the right one (both start at the same y):
+  // a list at the left, its entries' buttons at the right (the cheats). EndColumns after them: y
+  // below the longer column.
+  void BeginColumns(int left_width, int gap = 24);
+  void NextColumn();
+  void EndColumns();
+
   // Parts of one's own: a box at (x0, y0)-(x1, y1) with `text`, a ▾ at its right when `arrow`;
   // `click` with the button (right: the right one).
   void Box(int x0, int y0, int x1, int y1, const std::string& text, bool arrow, std::function<void(bool right)> click);
@@ -110,6 +125,10 @@ class Ui {
   std::vector<Hit> hits_;
   std::vector<std::function<void()>> popups_;  // drawn last, over the rest
   int bottom_ = 0;                             // the lowest any part reaches (the open list too)
+  // The column the rows go in: -1 none, 0 the left one, 1 the right one (BeginColumns).
+  int col_ = -1;
+  int col_l_ = 0, col_mid_ = 0, col_r_ = 0;     // the left edge, the columns' border, the right edge
+  int col_gap_ = 0, col_top_ = 0, col_left_bottom_ = 0;
   mutable std::vector<std::pair<int, std::unique_ptr<Writer>>> writers_;
 };
 
@@ -118,7 +137,8 @@ class Panel {
  public:
   Panel() = default;
   Panel(int width, const std::string& lang, Build build) { Set(width, lang, std::move(build)); }
-  void Set(int width, const std::string& lang, Build build);
+  // `height`: at least this tall (the settings' tabs share one size for all of them).
+  void Set(int width, const std::string& lang, Build build, int height = 0);
   // Drawn again at the next Draw (the settings changed under it).
   void Invalidate() { dirty_ = true; }
   const Picture& Draw();
@@ -149,6 +169,7 @@ class Panel {
   bool dirty_ = true;
   uint64_t version_ = 1;
   int base_h_ = 0;
+  int fixed_h_ = 0;  // at least this tall (0: its content's)
 };
 
 // The buttons over the main menu (☁️ the save sync, ☕ the author's Ko-fi page, ⚙ the settings):

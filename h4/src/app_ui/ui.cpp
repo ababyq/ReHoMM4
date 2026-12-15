@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include <SDL3/SDL.h>
 #if defined(__ANDROID__)
@@ -310,7 +311,7 @@ void Ui::InfoButtons(const std::string& info, const std::vector<std::pair<std::s
     total += widths.back() + (widths.size() > 1 ? gap : 0);
   }
   if (!info.empty()) Text(left(), y + (rh - lh) / 2, info, art::kDim);
-  int x0 = info.empty() ? (w_ - total) / 2 : right() - total;
+  int x0 = info.empty() ? (left() + right() - total) / 2 : right() - total;
   for (size_t i = 0; i < buttons.size(); ++i) {
     const int bw = widths[i], x1 = x0 + bw;
     const bool mark = int(i) == marked;
@@ -343,7 +344,7 @@ void Ui::Buttons(const std::vector<std::pair<std::string, std::function<void()>>
     int total = 0;
     while (end < buttons.size() && (end == first || total + gap + widths[end] <= room))
       total += widths[end] + (end > first ? gap : 0), ++end;
-    int x = (w_ - total) / 2;
+    int x = (left() + right() - total) / 2;
     if (first > 0) y += bh + S(6);
     for (size_t i = first; i < end; ++i) {
       const int bw = widths[i];
@@ -386,6 +387,82 @@ void Ui::Slider(const std::string& label, float value, float lo, float hi, std::
   bottom_ = std::max(bottom_, y);
 }
 
+void Ui::Tabs(const std::vector<std::string>& names, int selected, std::function<void(int)> pick) {
+  const int lh = LineHeight(20), rh = lh + S(12), gap = S(6);
+  const int avail = w_ - S(kBorder) - S(kPad) - S(kBorder) - S(kPad);
+  std::vector<int> widths;
+  for (size_t i = 0; i < names.size(); ++i) widths.push_back(std::max(S(96), TextWidth(names[i], 20) + S(34)));
+  // A row's worth of tabs at a time (a narrow panel or a language's longer names wraps to a
+  // second row), each row centred on the panel.
+  size_t first = 0;
+  while (first < names.size()) {
+    size_t end = first;
+    int total = 0;
+    while (end < names.size()) {
+      const int add = widths[end] + (end > first ? gap : 0);
+      if (end > first && total + add > avail) break;
+      total += add;
+      ++end;
+    }
+    int x = (w_ - total) / 2;
+    for (size_t i = first; i < end; ++i) {
+      const int bw = widths[i], x1 = x + bw;
+      const bool on = int(i) == selected;
+      Plate(x, y, x1, y + rh, on);
+      Text(x + (bw - TextWidth(names[i], 20)) / 2, y + (rh - lh) / 2, names[i], on ? art::kGold : art::kInk, 20);
+      auto fn = pick;
+      hits_.push_back({x, y, x1, y + rh, [fn, i](int, bool right) {
+                         if (!right) fn(int(i));
+                       }});
+      x = x1 + gap;
+    }
+    y += rh + gap;
+    first = end;
+  }
+  y += S(4);
+  bottom_ = std::max(bottom_, y);
+}
+
+void Ui::Choice(const std::string& label, const std::string& chosen, std::function<void()> click) {
+  const int lh = LineHeight(), rh = lh + S(10), bw = std::max(S(120), TextWidth(chosen) + S(28));
+  Text(left(), y + (rh - lh) / 2, label, art::kInk);
+  const int x1 = right(), x0 = x1 - bw;
+  Plate(x0, y, x1, y + rh, false);
+  Text(x0 + (bw - TextWidth(chosen)) / 2, y + (rh - lh) / 2, chosen, art::kInk);
+  hits_.push_back({x0, y, x1, y + rh, [click](int, bool right) {
+                     if (!right) click();
+                   }});
+  y += rh + S(6);
+  bottom_ = std::max(bottom_, y);
+}
+
+void Ui::BeginColumns(int left_width, int gap) {
+  const int l = left(), r = right();
+  col_ = 0;
+  col_l_ = l;
+  col_mid_ = l + S(left_width);
+  col_r_ = r;
+  col_gap_ = S(gap);
+  col_top_ = y;
+  col_left_bottom_ = y;
+}
+
+void Ui::NextColumn() {
+  if (col_ != 0) return;
+  col_left_bottom_ = y;
+  col_ = 1;
+  y = col_top_;
+}
+
+void Ui::EndColumns() {
+  if (col_ < 0) return;
+  if (col_ == 0) col_left_bottom_ = y;
+  col_ = -1;
+  y = std::max(y, col_left_bottom_);
+  bottom_ = std::max(bottom_, y);
+  y += S(4);
+}
+
 void Ui::Anywhere(std::function<void()> click) {
   hits_.insert(hits_.begin(), Hit{0, 0, w_, 1 << 20, [click](int, bool right) {
                                     if (!right) click();
@@ -409,8 +486,9 @@ void Ui::Close(std::function<void()> close) {
 
 // ---- the panel
 
-void Panel::Set(int width, const std::string& lang, Build build) {
+void Panel::Set(int width, const std::string& lang, Build build, int height) {
   w_ = width;
+  fixed_h_ = height;
   lang_ = lang;
   build_ = std::move(build);
   open_.clear();
@@ -428,6 +506,10 @@ const Picture& Panel::Draw() {
     build_(m);
     h = std::max(m.y, m.bottom_) + m.S(Ui::kBorder) + m.S(4);
     base_h_ = m.y + m.S(Ui::kBorder) + m.S(4);
+    if (fixed_h_ > 0) {  // one size for all the settings' tabs
+      h = std::max(h, fixed_h_);
+      base_h_ = h;
+    }
   }
   const GameDialogArt* a = Art();
   pic_.w = UiPixels(w_);
@@ -439,6 +521,15 @@ const Picture& Panel::Draw() {
   build_(d);
   for (auto& p : d.popups_) p();
   hits_ = std::move(d.hits_);
+  // <ID>_UI_LOG=1: where the parts are, in the picture's pixels (a dev aid: the
+  // panels are driven from outside the app too, and the parts have no names).
+  if (std::getenv("H4_UI_LOG")) {
+    std::fprintf(stderr, "h4: ui: picture %dx%d, %zu parts\n", pic_.w, pic_.h, hits_.size());
+    for (size_t i = 0; i < hits_.size(); i++)
+      std::fprintf(stderr, "h4: ui: part %zu %d,%d %d,%d\n", i, hits_[i].x0, hits_[i].y0, hits_[i].x1,
+                   hits_[i].y1);
+    std::fflush(stderr);
+  }
   dirty_ = false;
   ++version_;
   return pic_;
@@ -455,6 +546,7 @@ bool Panel::Click(int x, int y, bool right) {
   for (size_t i = hits_.size(); i-- > 0;) {
     const Ui::Hit& h = hits_[i];
     if ((popup && !h.popup) || x < h.x0 || x >= h.x1 || y < h.y0 || y >= h.y1) continue;
+    if (std::getenv("H4_UI_LOG")) std::fprintf(stderr, "h4: ui: click %d,%d -> part %zu\n", x, y, i);
     dirty_ = true;
     const auto fn = h.fn;  // (it may set another panel up: the hits go)
     fn(x, right);

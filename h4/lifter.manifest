@@ -139,3 +139,6 @@ entry  0096FA30 eqmod_0096fa30
 entry  0096FDB0 eqmod_0096fdb0
 entry  0096FE3F eqmod_0096fe3f
 entry  0096FE7F eqmod_0096fe7f
+# EQmod's heroes4.exe jumps into 0x96FF00 (raw .text slack past the declared size); the
+# lifter only lifts entry points it is given, so name this one too (found in lift_report.txt).
+entry  0096FF00 eqmod_0096ff00

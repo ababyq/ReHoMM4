@@ -56,6 +56,7 @@ extern char** environ;
 #include "runtime/gfx/device.h"
 #include "runtime/hle/present.h"
 #include "runtime/hle/user32_window.h"
+#include "runtime/runtime.h"
 
 // Which app this is, and what it has.
 #if defined(__APPLE__) && TARGET_OS_IOS
@@ -101,6 +102,13 @@ uint64_t g_point_ms = 0;               // when it last moved
 h4::app_ui::Panel g_panel;    // the settings, or what they opened
 bool g_open = false;          // the panel is shown (else ⚙)
 bool g_restart_now = false;   // a language picked (H4_RESTART): the app starts again, outside g_mu
+int g_settings_tab = 0;   // the settings' tab shown (BuildBasics, BuildSavedTab, BuildCheats, BuildMaps)
+int g_cheat_page = 0;
+int g_basics_page = 0, g_saves_page = 0, g_random_page = 0;     // the cheats tab's page (the hero and the map, the army, the items)
+int g_maps_page = 0;                                          // the maps tab's page (the generator, importing maps)
+int g_save_exp = 0, g_save_imp = 0;  // the saved games' states drawn last (Android; the tab redraws on a change)
+int g_rm_state = 0;                  // the random map job's state drawn last
+int g_map_imp = 0;                   // the maps' import state drawn last (Android)
 
 // The update check: its state, shown on its panel; its threads change it under g_mu.
 enum Upd { kChecking, kLatest, kNewer, kDownloading, kDone, kFailed };
@@ -186,8 +194,43 @@ bool ToPicture(float x, float y, int w, int h, float* px, float* py) {
   return true;
 }
 
+// Debug: the menu's input, to a file (taken out once the gear's clicks are right). Off unless
+// H4_MENU_LOG is set: this is in the input path, and every write is a synchronous one to the
+// device's storage while g_mu is held.
+bool MenuLogOn() {
+  static const bool on = [] {
+    const char* v = std::getenv("H4_MENU_LOG");
+    return v && *v && *v != '0';
+  }();
+  return on;
+}
+
+void MenuLog(const char* what, const SDL_Event* e) {
+  if (!MenuLogOn()) return;
+  std::string path = recomp::DataDir() + "/menu_debug.log";
+#if defined(__ANDROID__)
+  if (const char* ext = SDL_GetAndroidExternalStoragePath()) path = std::string(ext) + "/menu_debug.log";
+#endif
+  FILE* f = std::fopen(path.c_str(), "a");
+  if (!f) return;
+  float x = 0, y = 0;
+  unsigned type = e ? unsigned(e->type) : 0u;
+  if (e && (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_BUTTON_UP)) {
+    x = e->button.x, y = e->button.y;
+  } else if (e && e->type == SDL_EVENT_MOUSE_MOTION) {
+    x = e->motion.x, y = e->motion.y;
+  } else if (e && (e->type == SDL_EVENT_FINGER_DOWN || e->type == SDL_EVENT_FINGER_UP)) {
+    x = e->tfinger.x, y = e->tfinger.y;
+  }
+  std::fprintf(f, "%s type=%u x=%.1f y=%.1f hit=%.0f,%.0f,%.0f,%.0f open=%d shown=%d\n",
+               what, type, x, y, g_hit[0], g_hit[1], g_hit[2], g_hit[3],
+               int(g_open), int(g_shown_pic != nullptr));
+  std::fclose(f);
+}
+
 bool OnEvent(void*, SDL_Event* e) {
   std::lock_guard<std::mutex> l(g_mu);
+  MenuLog("onEvent", e);
   if (!g_shown_pic) return true;
   if (e->type == SDL_EVENT_MOUSE_WHEEL) {
     if (g_open) g_wheel += e->wheel.y;
@@ -314,6 +357,30 @@ bool OnWindowEvent(void*, SDL_Event* e) {
 // settings (or anywhere while they are open), and the wheel and keys while they are open, are not
 // the game's (Esc: back).
 bool OnInput(const SDL_Event& e) {
+  MenuLog("onInput", &e);
+  // H4_WNDPROC_LOG=1: the game's window proc hands everything above WM_USER off
+  // to the handler in this global (0x0097023C), and the menu it draws is this
+  // window (0xABACF4's child with the main menu's vtable). Said with each mouse
+  // button, so a run without a working menu says whether the game even got the
+  // click, where it thinks the menu is, and which handler it forwarded to.
+  {
+    static const bool on = [] {
+      const char* v = std::getenv("H4_WNDPROC_LOG");
+      return v && *v && *v != '0';
+    }();
+    if (on && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)) {
+      static uint32_t was_handler = 0xFFFFFFFFu, was_top = 0xFFFFFFFFu;
+      const uint32_t handler = recomp::Rd32(0x0097023C);
+      const uint32_t top = recomp::Rd32(0xABACF4);
+      if (handler != was_handler || top != was_top) {
+        was_handler = handler;
+        was_top = top;
+        std::fprintf(stderr, "h4: wndproc: handler %08X top %08X class %08X\n", handler, top,
+                     top ? recomp::Rd32(top) : 0u);
+        std::fflush(stderr);
+      }
+    }
+  }
   SDL_Event c = e;
   OnEvent(nullptr, &c);
   std::lock_guard<std::mutex> l(g_mu);
@@ -322,6 +389,12 @@ bool OnInput(const SDL_Event& e) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
       return g_taken;
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_CANCELED:
+      // A touch is not the game's while the panel is open (the map would act on it).
+      return g_open;
     case SDL_EVENT_MOUSE_WHEEL:
     case SDL_EVENT_TEXT_INPUT:
       return g_open;
@@ -606,7 +679,16 @@ void FetchReleases() {
 constexpr int kSettingsW = 480, kGamepadW = 780;
 
 void ShowSettings();
-void ShowCheats(int page);
+void ShowSettingsTab(int tab);
+void ShowCheats(int page);  // the cheats' tab, on its page (0 the hero and the map, 1 the army, 2 the items)
+void BuildBasics(Ui& ui);
+void BuildSavedGames(Ui& ui);
+void BuildSavedTab(Ui& ui);
+void BuildCheats(Ui& ui);
+void BuildRandomMap(Ui& ui);
+void BuildMaps(Ui& ui);
+void BuildImportMap(Ui& ui);
+int SettingsWidth(int tab);
 
 void Close() {
   g_open = false;
@@ -1105,76 +1187,233 @@ void CheatSay(const std::string& code) {
   std::fprintf(stderr, "h4: cheat: %s\n", code.c_str());
 }
 
-void ShowCheats(int page) {
-  g_panel.Set(kCheatW, UiLang(), [page](Ui& ui) {
-    const bool zh = ui.lang().rfind("zh", 0) == 0;
-    auto name = [zh](const Cheat& c) { return std::string(zh ? c.zh : c.en); };
-    auto buttons = [&ui, &name](const Cheat* list, size_t n) {
-      std::vector<std::pair<std::string, std::function<void()>>> b;
-      for (size_t i = 0; i < n; ++i) {
-        const std::string code = list[i].code;
-        b.push_back({name(list[i]), [code] { CheatSay(code); }});
-      }
-      ui.Buttons(b);
-    };
-    ui.Close(Close);
-    ui.Title(ui.T("Cheats"));
-    ui.Paragraph(ui.T("In an adventure map; the game counts the use of a cheat in the final score."), true);
-    if (page == 0) {
-      ui.Paragraph(ui.T("The hero and the map"));
-      buttons(kCheatHero, sizeof kCheatHero / sizeof kCheatHero[0]);
-      ui.Gap(2);
-      ui.Buttons({{ui.T("Creatures"), [] { ShowCheats(1); }},
-                  {ui.T("Items"), [] { ShowCheats(2); }},
-                  {ui.T("Back"), ShowSettings}});
-    } else if (page == 1) {
-      ui.Paragraph(ui.T("The hero's army"));
-      buttons(kCheatCreatures, sizeof kCheatCreatures / sizeof kCheatCreatures[0]);
-      ui.Gap(2);
-      ui.Buttons({{ui.T("Hero and map"), [] { ShowCheats(0); }}, {ui.T("Back"), ShowSettings}});
-    } else {
-      ui.Paragraph(ui.T("Items"));
-      buttons(kCheatItems, sizeof kCheatItems / sizeof kCheatItems[0]);
-      ui.Gap(2);
-      ui.Buttons({{ui.T("Hero and map"), [] { ShowCheats(0); }}, {ui.T("Back"), ShowSettings}});
+// ---- the settings' tabs: the basics (as before), the saved games (the sync, and the phone's
+// backup), the cheats (the game's own chat commands, the mod's trainer), the random map generator.
+
+// One size for all the tabs: the level 1 (the left column) and its level 2 (the right).
+int SettingsWidth(int tab) {
+  (void)tab;
+  return 720;
+}
+
+void ShowTabs(Ui& ui) {
+  ui.Tabs({ui.T("Basics"), ui.T("Saved games"), ui.T("Cheats"), ui.T("Maps")}, g_settings_tab,
+           ShowSettingsTab);
+}
+
+// The tab's content: the title, the tabs, the chosen tab's level 1 and level 2.
+void BuildSettingsPanel(Ui& ui) {
+  ui.Close(Close);
+  ui.Title(std::string(ui.T("Settings")) + " ReHoMM4 v" H4_VERSION_STRING);
+  ShowTabs(ui);
+  switch (g_settings_tab) {
+    case 1: BuildSavedTab(ui); break;
+    case 2: BuildCheats(ui); break;
+    case 3: BuildMaps(ui); break;
+    default: BuildBasics(ui); break;
+  }
+}
+
+// The tallest of the tabs: they are all drawn this tall (no jump when one is chosen).
+int SettingsHeight() {
+  static int height = 0;
+  static std::string measured_lang;  // the tabs' height depends on the language's font
+  if (height <= 0 || measured_lang != UiLang()) {
+    measured_lang = UiLang();
+    height = 0;
+    const int was = g_settings_tab;
+    for (int tab = 0; tab < 4; ++tab) {
+      g_settings_tab = tab;
+      h4::app_ui::Panel probe;
+      probe.Set(SettingsWidth(tab), UiLang(), BuildSettingsPanel);
+      probe.Draw();
+      height = std::max(height, probe.base_height());
     }
-  });
+    g_settings_tab = was;
+  }
+  return height;
+}
+
+void ShowSettingsTab(int tab) {
+  MenuLog("showTab", nullptr);
+  g_settings_tab = tab;
+  g_panel.Set(SettingsWidth(tab), UiLang(), BuildSettingsPanel, SettingsHeight());
   g_open = true;
 }
 
-void ShowSettings() {
-  g_panel.Set(kSettingsW, UiLang(), [](Ui& ui) {
-    ui.Close(Close);
-    ui.Title(std::string(ui.T("Settings")) + " ReHoMM4 v" H4_VERSION_STRING);
-#if !defined(H4_SWITCH_APP)  // (the Switch has no GitHub check: no What's new?, no update)
-    FetchReleases();  // (once: tells whether there is a newer version)
-    {  // What's new?; the update check ("Update available" in another colour when there is one)
-      const bool newer = g_wn == kWnReady && !g_newer.empty();
-      std::vector<std::pair<std::string, std::function<void()>>> row = {{ui.T("What's new?"), ShowWhatsNew}};
-#if defined(H4_UPDATES)
-      row.push_back({ui.T(newer ? "Update available" : "Check for updates"), [] {
-                       g_upd = kChecking;
-                       ShowUpdate();
-                       CheckForUpdates();
-                     }});
-      ui.InfoButtons("", row, newer ? 1 : -1);
+void ShowSettings() { ShowSettingsTab(0); }
+
+void ShowCheats(int page) {
+  g_cheat_page = std::clamp(page, 0, 2);
+  ShowSettingsTab(2);
+}
+
+// The level 1 at the left (the selected page marked with >), the level 2 at the right.
+void BuildNav(Ui& ui, const std::vector<std::string>& pages, int& page) {
+  std::vector<std::pair<std::string, std::function<void()>>> nav;
+  for (size_t i = 0; i < pages.size(); ++i) {
+    const int index = int(i);
+    nav.push_back({(index == page ? std::string("> ") : std::string()) + pages[i], [&page, index] {
+                     page = index;
+                     g_panel.Invalidate();  // drawn again, its level 2
+                   }});
+  }
+  ui.Buttons(nav);
+}
+
+void BuildCheats(Ui& ui) {
+  const bool zh = ui.lang().rfind("zh", 0) == 0;
+  auto name = [zh](const Cheat& c) { return std::string(zh ? c.zh : c.en); };
+  auto codes = [&ui, &name](const Cheat* list, size_t n) {
+    std::vector<std::pair<std::string, std::function<void()>>> b;
+    for (size_t i = 0; i < n; ++i) {
+      const std::string code = list[i].code;
+      b.push_back({name(list[i]), [code] { CheatSay(code); }});
+    }
+    ui.Buttons(b);
+  };
+  ui.Paragraph(ui.T("In an adventure map; the game counts the use of a cheat in the final score."));
+  // Two columns: the pages at the left (the one shown marked), its cheats at the right.
+  const char* const pages[] = {"Hero and map", "Creatures", "Items"};
+  int lw = 0;
+  for (const char* p : pages) lw = std::max(lw, ui.TextWidth(std::string("> ") + ui.T(p), 20) + ui.S(48));
+  ui.BeginColumns(lw, 24);
+  std::vector<std::pair<std::string, std::function<void()>>> nav;
+  for (int i = 0; i < 3; ++i) {
+    nav.push_back({(i == g_cheat_page ? std::string("> ") : std::string()) + ui.T(pages[i]),
+                   [i] { ShowCheats(i); }});
+  }
+  ui.Buttons(nav);
+  ui.NextColumn();
+  if (g_cheat_page == 0) codes(kCheatHero, sizeof kCheatHero / sizeof kCheatHero[0]);
+  else if (g_cheat_page == 1) codes(kCheatCreatures, sizeof kCheatCreatures / sizeof kCheatCreatures[0]);
+  else codes(kCheatItems, sizeof kCheatItems / sizeof kCheatItems[0]);
+  ui.EndColumns();
+}
+
+// The saved games' backup (Android): the game's saves copied into the phone's Downloads and back.
+// The basics' Saved games page: the sync, then these two pages (Export, Import) as its own list.
+void BuildSavedGames(Ui& ui) {
+#if defined(__ANDROID__)
+  std::string ed, idd;
+  const int exp = h4::native::SaveExportState(&ed);
+  const int imp = h4::native::SaveImportState(&idd);
+  g_save_exp = exp, g_save_imp = imp;
+  {
+    std::vector<std::pair<std::string, std::function<void()>>> pages;
+    const char* const names[] = {"Export", "Import"};
+    for (int i = 0; i < 2; ++i)
+      pages.push_back({(i == g_saves_page ? std::string("> ") : std::string()) + ui.T(names[i]), [i] {
+                         g_saves_page = i;
+                         g_panel.Invalidate();  // drawn again, the page
+                       }});
+    ui.Buttons(pages);
+  }
+  if (g_saves_page == 0) {
+    ui.Paragraph(ui.T("The saved games copied into the phone's Downloads folder (ReHOMM4)."));
+    const std::string folder = h4::native::SavesFolder();
+    if (!folder.empty()) {
+      ui.Text(ui.left(), ui.y, ui.T("Saved games"), 0xFF7A2E0A, 20);
+      ui.Gap(ui.LineHeight(20) + 4);
+      ui.Paragraph(PathLines(ui, folder), false, 0xFF6A5434);
+    }
+    ui.Buttons({{ui.T("Export (one .zip)"), [] { h4::native::StartSaveExport(true); }},
+                {ui.T("Export (as files)"), [] { h4::native::StartSaveExport(false); }}});
+    if (exp == 1) ui.Paragraph(ui.T("Exporting the saved games…"), true);
+    else if (exp == 2) ui.Paragraph(h4::TrIn(ui.lang(), "Exported to {1}.", {ed}), true);
+    else if (exp == 3) ui.Paragraph(h4::TrIn(ui.lang(), "The export failed: {1}", {ed}), true);
+  } else {
+    ui.Paragraph(ui.T("A backup's saved games imported back into the game's saved games' folder."));
+    ui.Buttons({{ui.T("Import"), [] { h4::native::StartSaveImport(); }}});
+    if (imp == 1) ui.Paragraph(ui.T("Importing the saved games…"), true);
+    else if (imp == 2) ui.Paragraph(h4::TrIn(ui.lang(), "Imported {1} saved games.", {idd}), true);
+    else if (imp == 3) ui.Paragraph(h4::TrIn(ui.lang(), "The import failed: {1}", {idd}), true);
+  }
 #else
-      ui.InfoButtons("", row);
+  ui.Paragraph(ui.T("Not on this platform."), true);
 #endif
-      g_wn_shown = g_wn;
-    }
+}
+
+// The random map: the same generator as New Game > Scenario's Random map button, into the maps'
+// RandomMaps folder (the list shows it there).
+void BuildRandomMap(Ui& ui) {
+  ui.Paragraph(ui.T("The game's own generator, as New game > Scenario's Random map button: the panel "
+                    "comes up over the frame, and the map it makes goes into the maps' RandomMaps folder."));
+  ui.Buttons({{ui.T("Open the random map generator"), [] {
+                 h4::RandomMapRequestOpen();
+                 Close();
+               }}});
+}
+
+// The saved games' tab: the sync (the desktop's folder) or the phone's backup (Android). It was a
+// page of the basics, merged into its last section, and is a tab of its own again: the four tabs
+// are the basics, the saved games, the cheats, the maps.
+void BuildSavedTab(Ui& ui) {
+#if defined(H4_SYNC_HELP)
+  ui.LabelButton(ui.T("Saved games sync"), "?", ShowSyncHelp);
 #endif
-    // This project's own pages: the release notes and the download are ours, the credit and the
-    // thanks are the upstream author's (a Chinese localization and data bundle of his port).
-    ui.Paragraph(ui.T("A Chinese localization and data bundle of the ReHoMM4 port by evilHazzarD."));
-    {
-      std::vector<std::pair<std::string, std::function<void()>>> links = {
-          {ui.T("Support the author on Ko-fi"), [] { h4::native::OpenUrl(kCoffeePage); }},
-          {ui.T("Upstream project"), [] { h4::native::OpenUrl(kUpstreamPage); }},
-          {ui.T("Author's GitHub"), [] { h4::native::OpenUrl("https://github.com/ababyq"); }},
-      };
-      ui.InfoButtons("", links);
-    }
+#if defined(H4_NATIVE_SYNC)
+  ui.Check(ui.T("Sync saved games (the ☁️ button in the menu)"), h4::native::SyncOn(), [] {
+    const bool on = !h4::native::SyncOn();
+    h4::native::SetSync(on);  // (on: may open the system's folder picker; on once one is picked)
+#if defined(H4_DRAWN_MAC)
+    if (on && !h4::native::SyncOn()) ShowSyncPanel(true);  // (no iCloud Drive: said, another folder offered)
+#endif
+  }
+#if defined(__ANDROID__)
+  , ShowAndroidSyncHelp  // "?": setting the sync up
+#endif
+  );
+#endif
+#if defined(__ANDROID__)
+  ui.Gap(ui.S(8));
+  BuildSavedGames(ui);
+#endif
+}
+
+// The maps' tab: the generator, and (Android) importing maps the system's file picker hands over.
+void BuildMaps(Ui& ui) {
+  ui.BeginColumns(176, 24);
+  BuildNav(ui, {ui.T("Generator"), ui.T("Import map")}, g_maps_page);
+  ui.NextColumn();
+  if (g_maps_page == 0) BuildRandomMap(ui);
+  else BuildImportMap(ui);
+  ui.EndColumns();
+}
+
+// Importing maps (Android): .h4c files picked with the system's picker, copied into the maps' folder
+// (the one the game's own maps are in): New game > Scenario lists them.
+void BuildImportMap(Ui& ui) {
+#if defined(__ANDROID__)
+  std::string id;
+  const int imp = h4::native::MapImportState(&id);
+  g_map_imp = imp;
+  ui.Paragraph(ui.T("Import maps (.h4c files) into the game's maps' folder: New game > Scenario lists them."));
+  const std::string folder = h4::native::MapsFolder();
+  if (!folder.empty()) {
+    ui.Text(ui.left(), ui.y, ui.T("Maps"), 0xFF7A2E0A, 20);
+    ui.Gap(ui.LineHeight(20) + 4);
+    ui.Paragraph(PathLines(ui, folder), false, 0xFF6A5434);
+  }
+  ui.Buttons({{ui.T("Import map files…"), [] { h4::native::StartMapImport(); }}});
+  if (imp == 1) ui.Paragraph(ui.T("Importing the maps…"), true);
+  else if (imp == 2) ui.Paragraph(h4::TrIn(ui.lang(), "Imported {1} maps.", {id}), true);
+  else if (imp == 3) ui.Paragraph(h4::TrIn(ui.lang(), "The import failed: {1}", {id}), true);
+#else
+  ui.Paragraph(ui.T("Not on this platform."), true);
+#endif
+}
+
+void BuildBasics(Ui& ui) {
+  // The about last (as asked: the project's page at the bottom of the list); the language and the
+  // display settings under their parents only (they used to be copied onto the about page too).
+  const std::vector<std::string> pages = {ui.T("Languages"), ui.T("Display"), ui.T("Controls"),
+                                          ui.T("Updates and about")};
+  ui.BeginColumns(176, 24);
+  BuildNav(ui, pages, g_basics_page);
+  ui.NextColumn();
+  switch (g_basics_page) {
+    case 0: {  // the game's language and the interface's
     if (!g_saved.empty()) {
       const std::vector<h4::LanguageInfo> all = h4::Languages();
       std::vector<std::string> names;
@@ -1202,6 +1441,9 @@ void ShowSettings() {
         ShowSettings();  // again, in it
       });
     }
+      break;
+    }
+    case 1: {  // the frame: scaling, side panels, renderer
     {  // the scaling filter (F10): at once
       const std::vector<std::string> ids = h4::FilterIds();
       std::vector<std::string> names;
@@ -1234,6 +1476,9 @@ void ShowSettings() {
       });
     }
 #endif
+      break;
+    }
+    case 2: {  // the intro, the touch, the gamepad
     ui.Check(ui.T("Skip the intro movies (from the next start)"), h4::SkipIntro(),
              [] { h4::SetSkipIntro(!h4::SkipIntro()); });
     // Touch as a trackpad: a finger moves the game's pointer, a tap clicks where it is (the
@@ -1251,29 +1496,46 @@ void ShowSettings() {
       }
       ShowSettings();  // drawn again: the checkbox's state changed (and its wording)
     });
-#if defined(H4_SYNC_HELP)
-    ui.LabelButton(ui.T("Saved games sync"), "?", ShowSyncHelp);
-#endif
-#if defined(H4_NATIVE_SYNC)
-    ui.Check(ui.T("Sync saved games (the ☁️ button in the menu)"), h4::native::SyncOn(), [] {
-      const bool on = !h4::native::SyncOn();
-      h4::native::SetSync(on);  // (on: may open the system's folder picker; on once one is picked)
-#if defined(H4_DRAWN_MAC)
-      if (on && !h4::native::SyncOn()) ShowSyncPanel(true);  // (no iCloud Drive: said, another folder offered)
-#endif
-    }
-#if defined(__ANDROID__)
-    , ShowAndroidSyncHelp  // "?": setting the sync up
-#endif
-    );
-#endif
-    ui.LabelButton(ui.T("Cheats"), ui.T("Open"), [] { ShowCheats(0); });
     ui.LabelButton(ui.T("Gamepad"), ui.T("Set up"), ShowGamepad);
 #if defined(H4_NATIVE_SYNC)
     ui.LabelButton(ui.T("Folders"), ui.T("Show"), ShowFolders);
 #endif
-  });
-  g_open = true;
+      break;
+    }
+    default: {  // the update check and this project's pages
+#if !defined(H4_SWITCH_APP)  // (the Switch has no GitHub check: no What's new?, no update)
+    FetchReleases();  // (once: tells whether there is a newer version)
+    {  // What's new?; the update check ("Update available" in another colour when there is one)
+      const bool newer = g_wn == kWnReady && !g_newer.empty();
+      std::vector<std::pair<std::string, std::function<void()>>> row = {{ui.T("What's new?"), ShowWhatsNew}};
+#if defined(H4_UPDATES)
+      row.push_back({ui.T(newer ? "Update available" : "Check for updates"), [] {
+                       g_upd = kChecking;
+                       ShowUpdate();
+                       CheckForUpdates();
+                     }});
+      ui.InfoButtons("", row, newer ? 1 : -1);
+#else
+      ui.InfoButtons("", row);
+#endif
+      g_wn_shown = g_wn;
+    }
+#endif
+    // This project's own pages: the release notes and the download are ours, the credit and the
+    // thanks are the upstream author's (a Chinese localization and data bundle of his port).
+  ui.Paragraph(ui.T("A Chinese localization and data bundle of the ReHoMM4 port by evilHazzarD."));
+    {
+      std::vector<std::pair<std::string, std::function<void()>>> links = {
+          {ui.T("Support the author on Ko-fi"), [] { h4::native::OpenUrl(kCoffeePage); }},
+          {ui.T("Upstream project"), [] { h4::native::OpenUrl(kUpstreamPage); }},
+          {ui.T("Author's GitHub"), [] { h4::native::OpenUrl("https://github.com/ababyq"); }},
+      };
+      ui.InfoButtons("", links);
+    }
+      break;
+    }
+  }
+  ui.EndColumns();
 }
 
 }  // namespace
@@ -1288,7 +1550,8 @@ void SetLanguageChoice(const std::string& lang, const std::string& saved_path) {
   g_game_lang = lang.empty() ? "en" : lang.substr(0, lang.find('-'));
 }
 
-void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool notice) {
+void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool notice,
+                        bool anchor_left) {
   // The window's size, before g_mu: SDL's video calls go to the main thread in the browser, which
   // may be waiting in OnInput for g_mu.
   int ww = 0, wh = 0;
@@ -1309,7 +1572,13 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
   if (!DialogArt()) return;  // (the game's dialog art and font: read on a thread, soon after the start)
   if (!g_hooked) {
     g_hooked = true;
-    h4::SetMenuInputHook(OnInput);  // (before the game: what the settings take, it does not get)
+    // H4_NO_MENU_HOOK=1: no menu input hook (a dev switch: the settings then get
+    // the clicks the game gets, so a menu that does not answer to them can be
+    // told apart from one the interface took the clicks from).
+    {
+      const char* v = std::getenv("H4_NO_MENU_HOOK");
+      if (!(v && *v && *v != '0')) h4::SetMenuInputHook(OnInput);
+    }  // (before the game: what the settings take, it does not get)
     SDL_AddEventWatch(OnWindowEvent, nullptr);
     {
       int n = 0;
@@ -1325,7 +1594,6 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
     if (h4::native::SyncOn()) icons.push_back("sync");
 #endif
     icons.push_back("settings");
-    icons.push_back("cheats");  // the trainer (the mod's cheat commands)
     // The tooltip: the icon the pointer has rested on for 0.4 s (not right after a click).
     std::string tip;
     int under = -1;
@@ -1394,6 +1662,25 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       g_open = false;
     }
   }
+  bool busy = false;  // a tab's job is going: the menu, idle, is kept drawing until it stops
+#if defined(__ANDROID__)
+  if (g_open && g_settings_tab == 1) {  // the saved games' backup went on
+    const int e = h4::native::SaveExportState(nullptr), i = h4::native::SaveImportState(nullptr);
+    if (e != g_save_exp || i != g_save_imp) g_panel.Invalidate();
+    busy = e == 1 || i == 1;
+  }
+#endif
+  if (g_open && g_settings_tab == 3) {  // the random map got further
+    const int st = h4::RandomMapSettingsState();
+    if (st != g_rm_state) g_panel.Invalidate();
+    busy = st == 1;
+#if defined(__ANDROID__)
+    const int mi = h4::native::MapImportState(nullptr);  // the maps' import (its page redraws on a change)
+    if (mi != g_map_imp) g_panel.Invalidate();
+    busy = busy || mi == 1;
+#endif
+  }
+
   const recomp::gfx::Presentation pres = recomp::gfx::LastPresentation();
   const h4::app_ui::Picture* pic_now =
       g_open ? PanelView(g_panel.Draw(), g_panel.version(), pres.src_h > 0 ? pres.src_h : g_panel.base_height())
@@ -1454,7 +1741,6 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
   if (g_open && g_upd != g_upd_shown) g_panel.Invalidate();  // the update check's thread got further
 #endif
   if (g_open && g_wn != g_wn_shown) g_panel.Invalidate();  // the releases came
-
 #if defined(H4_RESTART)
   if (g_restart_now) {
     g_restart_now = false;
@@ -1471,7 +1757,8 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
   if (pic) {
     const recomp::gfx::Presentation p = recomp::gfx::LastPresentation();
     if (pic == &g_gear) {  // its top-right corner at (x, y), kept inside the frame
-      fx = std::max(4, std::min(x - pic->w, (p.src_w > 0 ? p.src_w : x + pic->w) - pic->w - 4));
+      fx = anchor_left ? x
+                      : std::max(4, std::min(x - pic->w, (p.src_w > 0 ? p.src_w : x + pic->w) - pic->w - 4));
     } else if (p.src_w > 0 && p.src_h > 0) {  // a panel: in the middle
       fx = std::max(0, (p.src_w - pic->w) / 2);
       fy = pic->h >= p.src_h ? 0
@@ -1483,6 +1770,9 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       FrameToView(fx + pic->w, fy + pic->h, float(ww), float(wh), &r0, &b0);
       g_hit[0] = l0, g_hit[1] = t0, g_hit[2] = r0, g_hit[3] = b0;
     }
+  } else {
+    // Nothing of ours on the frame: no rectangle to take clicks with (a stale one would).
+    g_hit[0] = g_hit[1] = g_hit[2] = g_hit[3] = 0;
   }
   static uint64_t given = 0;  // the panel's drawing last given to the frame
   static bool in_notice = false;  // where what was given last went (false: the badge)
@@ -1502,7 +1792,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
     else recomp::gfx::SetPresentBadgePos(x, y, shown);
   };
   const uint64_t now = pic == &g_gear ? 0 : g_panel.version() * 4096 + uint64_t(g_scroll);
-  bool wake = pic != g_shown_pic || g_resized.exchange(false);
+  bool wake = pic != g_shown_pic || g_resized.exchange(false) || busy;
   if (pic && (pic != g_shown_pic || now != given)) {
     give(pic->argb.data(), pic->w, pic->h);
     given = now;

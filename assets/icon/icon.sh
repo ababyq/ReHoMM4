@@ -36,17 +36,24 @@ case "$P" in
 J
     echo "$A" ;;
   android)
-    # drawable-anydpi-v26/ic_launcher.xml overrides the placeholder drawable/ic_launcher.xml.
-    rm -rf "$OUT"; mkdir -p "$OUT/drawable-nodpi" "$OUT/drawable-anydpi-v26" "$OUT/values"
-    # 108 dp at xxxhdpi; the launcher's mask (a circle, a squircle) shows its middle 72 dp and
-    # keeps whole only the middle 66 dp circle: the round emblem drawn that size, in the middle.
-    resize_icon "$T/fg.png" 264
+    # An adaptive icon (API 26+): the launcher masks it itself (a circle, a squircle...), so the
+    # square bitmap's black corners are gone. The round emblem is drawn in the mask's 72 dp circle
+    # of a 108 dp canvas, on the art's own dark ground; the legacy mipmaps keep the opaque square
+    # for the launchers older than that (they draw no mask).
+    rm -rf "$OUT"; mkdir -p "$OUT/mipmap-anydpi-v26" "$OUT/values" "$OUT/drawable-xhdpi" "$OUT/drawable-nodpi"
+    for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+      n="${d%:*}"; s="${d#*:}"
+      mkdir -p "$OUT/mipmap-$n"
+      sips -z "$s" "$s" "$HERE/ios/rehomm4-ios.png" --out "$OUT/mipmap-$n/ic_launcher.png" >/dev/null
+    done
+    # 108 dp at xxxhdpi (432 px); the emblem 280 px (70 dp) in its middle, transparent around it.
+    resize_icon "$T/fg.png" 280
     magick -size 432x432 xc:none "$T/fg.png" -gravity center -composite "$OUT/drawable-nodpi/ic_launcher_fg.png"
     cat > "$OUT/values/ic_launcher_bg.xml" <<'X'
 <?xml version="1.0" encoding="utf-8"?>
 <resources><color name="ic_launcher_bg">#1A1209</color></resources>
 X
-    cat > "$OUT/drawable-anydpi-v26/ic_launcher.xml" <<'X'
+    cat > "$OUT/mipmap-anydpi-v26/ic_launcher.xml" <<'X'
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_bg" />
@@ -54,7 +61,6 @@ X
 </adaptive-icon>
 X
     # The Android TV launcher's banner (320x180 dp, at xhdpi): the emblem and the name.
-    mkdir -p "$OUT/drawable-xhdpi"
     resize_icon "$T/banner_fg.png" 360
     swift "$HERE/banner.swift" "$T/banner_fg.png" "$OUT/drawable-xhdpi/banner.png"
     echo "$OUT" ;;

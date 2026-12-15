@@ -12,10 +12,10 @@ SDL_SRC="$(ls -d "$ROOT"/.cache/shared/src/SDL3-* | sort -V | tail -1)"
 JNI="$MOBILE_CACHE/jniLibs"
 WRAP="$MOBILE_CACHE/gradle-wrapper"
 
-rm -rf "$JNI"; mkdir -p "$JNI/arm64-v8a"
-cp "$B/libmain.so" "$JNI/arm64-v8a/"
-cp "$PREFIX/lib/libSDL3.so" "$JNI/arm64-v8a/"
-cp "$TC/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/arm64-v8a/"
+rm -rf "$JNI"; mkdir -p "$JNI/$ANDROID_ABI"
+cp "$B/libmain.so" "$JNI/$ANDROID_ABI/"
+cp "$PREFIX/lib/libSDL3.so" "$JNI/$ANDROID_ABI/"
+cp "$TC/sysroot/usr/lib/$ANDROID_TRIPLE/libc++_shared.so" "$JNI/$ANDROID_ABI/"
 
 if [[ ! -x "$WRAP/gradlew" ]]; then
   mkdir -p "$WRAP"
@@ -31,11 +31,12 @@ JAVA_SRC="$MOBILE_CACHE/sdl-java"
 rm -rf "$JAVA_SRC"; cp -R "$SDL_SRC/android-project/app/src/main/java" "$JAVA_SRC"
 A="$JAVA_SRC/org/libsdl/app/SDLActivity.java"
 grep -q 'new Thread(new SDLMain(), "SDLThread")' "$A" || { echo "package: SDLActivity.java changed upstream"; exit 1; }
-sed -i '' 's/new Thread(new SDLMain(), "SDLThread")/new Thread(null, new SDLMain(), "SDLThread", 256L << 20)/' "$A"
+sed -i.bak 's/new Thread(new SDLMain(), "SDLThread")/new Thread(null, new SDLMain(), "SDLThread", 256L << 20)/' "$A"
 "$WRAP/gradlew" -q -p "$HERE" assembleRelease \
-  -PsdlJava="$JAVA_SRC" -PjniDir="$JNI" -PassetsDir="${H4_ASSETS_DIR:-}" -PresDir="${H4_RES_DIR:-}"
+  -PsdlJava="$JAVA_SRC" -PjniDir="$JNI" -PassetsDir="${H4_ASSETS_DIR:-}" -PresDir="${H4_RES_DIR:-}" \
+  -Pabi="$ANDROID_ABI"
 # The release file's name (README): the ABI in it.
-APK="$ROOT/.cache/outputs/android/dist/HeroesIV-android_arm64.apk"
+APK="$ROOT/.cache/outputs/android/dist/HeroesIV-android_$ANDROID_ABI.apk"
 mkdir -p "$(dirname "$APK")"
 cp "$HERE/app/build/outputs/apk/release/app-release.apk" "$APK"
 echo "android: $APK ($(du -h "$APK" | cut -f1))"

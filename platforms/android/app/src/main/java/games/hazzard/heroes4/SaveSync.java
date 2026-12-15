@@ -33,7 +33,7 @@ import java.util.Map;
 // A document provider sets a written file's time itself (now): after a save is sent, the local
 // copy takes the provider's time, so the two agree and it is not sent back.
 final class SaveSync {
-    static final int PICK_FOLDER = 0x4835;
+    static final int PICK_FOLDER = 0x4837;
     private static final String PREFS = "save_sync", KEY = "tree";
     private static final String FOLDER = "ReHOMM4";
 
@@ -104,6 +104,32 @@ final class SaveSync {
             for (File f : top)
                 if (f.isDirectory() && f.getName().equalsIgnoreCase("games")) games = f;
         return games;
+    }
+
+    // Every saved game here: the ones in games/ (as the game spelled it) and the .h4s files the
+    // game wrote beside it, the newer of two of a name, by name. Empty before start().
+    static File[] savesHere() {
+        if (install == null) return new File[0];
+        HashMap<String, File> byName = new HashMap<>();
+        File games = new File(install, "games");
+        File[] top = install.listFiles();
+        if (top != null)
+            for (File f : top) {
+                if (f.isDirectory() && f.getName().equalsIgnoreCase("games")) games = f;
+                else if (f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".h4s")) byName.put(f.getName(), f);
+            }
+        if (games.isDirectory()) {
+            File[] g = games.listFiles();
+            if (g != null)
+                for (File f : g)
+                    if (f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".h4s")) {
+                        File o = byName.get(f.getName());
+                        if (o == null || f.lastModified() > o.lastModified()) byName.put(f.getName(), f);
+                    }
+        }
+        File[] out = byName.values().toArray(new File[0]);
+        java.util.Arrays.sort(out, (x, y) -> x.getName().compareToIgnoreCase(y.getName()));
+        return out;
     }
 
     // The synced folder (ReHOMM4 in the picked one) as the settings show it: a path for the phone's

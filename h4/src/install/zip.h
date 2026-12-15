@@ -20,4 +20,10 @@ bool UnzipFile(const std::string& zip, const std::string& dest_dir,
 bool UnzipFd(int fd, const std::string& dest_dir,
              const std::function<bool(uint64_t, uint64_t)>& progress, std::string* error);
 
+// The other way, for the saved games' backup: every regular file directly under `dir` into `zip_path`
+// (stored, not deflated: an archive made to be read back by this app), its name the bytes the file
+// system holds (Android's saves' names are GBK; a zip written by Java would replace them). No UTF-8
+// flag is set on the names. On failure returns false and sets *error to a line for the player.
+bool ZipFolder(const std::string& dir, const std::string& zip_path, std::string* error);
+
 }  // namespace h4::install

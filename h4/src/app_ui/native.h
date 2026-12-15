@@ -40,4 +40,28 @@ std::string SyncedFolder();
 // Android: the update's .apk downloaded by the system (its notification installs it).
 void DownloadApk(const std::string& url, const std::string& tag);
 
+// Android: the saved games' backup, in the settings' own tab (menu_button_drawn.cpp): the saves
+// copied to a folder in the phone's Downloads (ReHOMM4), and a backup the system's picker hands
+// over copied back into the game's saved games' folder. Elsewhere false: the tab says so.
+bool HasSaveBackup();
+// Starts a backup: `zip`: one .zip with every save; else each save as it is, in
+// Downloads/ReHOMM4/<date>/. False when one is already running.
+bool StartSaveExport(bool zip);
+// Starts the import: the system's picker (a .zip this app made, or .h4s files), then the saves go
+// into the game's saved games' folder (over the ones of the same names).
+bool StartSaveImport();
+// Their state: 0 idle, 1 working, 2 done, 3 failed; `detail` (may be null): where the backup went,
+// why it failed, or (the import) how many saves were imported.
+int SaveExportState(std::string* detail);
+int SaveImportState(std::string* detail);
+
+// Android: maps imported into the game's maps' folder (the settings' Maps > Import map page): the
+// system's picker hands over .h4c files, copied into MapsFolder().
+std::string MapsFolder();
+// Starts the import (the picker). False when one is already running.
+bool StartMapImport();
+// 0 idle, 1 working, 2 done, 3 failed; `detail` (may be null): why it failed or how many were
+// imported.
+int MapImportState(std::string* detail);
+
 }  // namespace h4::native

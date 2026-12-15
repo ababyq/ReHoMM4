@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
@@ -86,6 +87,11 @@ int g_pressed = 0;         // the button pressed (Panel::ButtonAt; a click is it
 bool g_open_wanted = false;
 bool g_remove_wanted = false;  // the remove button clicked
 bool g_edit_wanted = false;    // the edit one
+// The settings' Random map tab (RandomMapRequestOpen): the frame's pass takes the request and
+// shows the generator; g_open_panel opens its panel too, as a click on the scenario list's button
+// does (without it only the button came up: the settings' panel shut and nothing was there).
+std::atomic<bool> g_open_request{false};
+std::atomic<bool> g_open_panel{false};
 std::string g_edit_guest;      // the map the panel edits (its guest path), "" a new one
 std::string g_made_folder;     // where the map being made goes (the list is shown there after)
 // The remove button: the random map selected in the list (its file name) and whether the next
@@ -593,11 +599,114 @@ bool RemoveSelected(const std::string& folder) {
   return !Exists(GuestToHost(guest));
 }
 
+
+// ---- The settings panel's random map (random_map_ui.h): a job and a state of its own. The
+// scenario list's g_job/g_panel/g_shown above are neither used nor changed, and the generator
+// keeps nothing between maps, so the two jobs may run at once.
+constexpr const char* kSettingsListFolder = "C:\\Heroes4\\maps\\";  // the list's folder
+std::mutex g_settings_mu;
+int g_settings_state = 0;        // 0 idle, 1 working, 2 done, 3 failed
+std::string g_settings_message;  // the failure ("" none)
+std::string g_settings_file;     // the file written, its name ("" unknown)
+
+// A setting's map size: one of kMapSizes, or its index 0 to 3; else the nearest of them.
+int SettingsMapSize(int size) {
+  constexpr int n = int(sizeof(random_map::kMapSizes) / sizeof(random_map::kMapSizes[0]));
+  for (int i = 0; i < n; ++i)
+    if (random_map::kMapSizes[i] == size) return size;
+  if (size >= 0 && size < n) return random_map::kMapSizes[size];
+  int best = random_map::kMapSizes[0];
+  for (int i = 1; i < n; ++i)
+    if (std::abs(size - random_map::kMapSizes[i]) < std::abs(size - best)) best = random_map::kMapSizes[i];
+  return best;
+}
+
+// The settings as the generator's setup: the first player human and the rest computers, any
+// faction and hero; no template (Classic). The title and a drawn seed are the job's.
+random_map::MapSetup SettingsSetup(const RandomMapSettings& settings) {
+  random_map::MapSetup setup;
+  setup.seed = settings.seed;
+  setup.size = SettingsMapSize(settings.size);
+  const int players = std::clamp(settings.players, 2, 6);
+  setup.players.resize(size_t(players));
+  for (int i = 0; i < players; ++i) setup.players[size_t(i)].human = i == 0;
+  setup.underground = settings.underground;
+  setup.monsters = std::clamp(settings.monsters, 0, 3);
+  setup.water = std::clamp(settings.water, 0, 3);
+  setup.obelisks = settings.obelisks;
+  return setup;
+}
+
+// The job's state and result (any thread; the panel reads them on the frame).
+void SettingsResult(int state, std::string message, std::string file) {
+  {
+    std::lock_guard<std::mutex> lock(g_settings_mu);
+    g_settings_state = state;
+    g_settings_message = std::move(message);
+    g_settings_file = std::move(file);
+  }
+  WakeIdleGame();  // (the menu shows the state with no input)
+}
+
+// The settings panel's map (any thread): the game's data is waited for (the caller started
+// reading it), the map made, then written as a new file (a drawn seed is drawn again while its
+// name is taken); 2 when it is written, 3 with the reason when not.
+void SettingsWorker(const RandomMapSettings& settings) {
+  for (;;) {
+    const int load = g_load;
+    if (load == 3) break;
+    if (load == -1) {
+      const std::string why =
+          g_load_error.empty() ? std::string("the game's data is not where it should be") : g_load_error;
+      SettingsResult(3, "Could not read the game's data: " + why, "");
+      return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  const random_map::Catalog* catalog = &g_data->catalog;
+  random_map::MapSetup setup = SettingsSetup(settings);
+  if (setup.seed == 0)
+    do setup.seed = RandomSeed(); while (setup.seed == 0);
+  const std::string folder = RandomMapsFolder(kSettingsListFolder);
+  std::string host;
+  for (int i = 0;; ++i) {
+    setup.title = random_map::MapTitle(int64_t(std::time(nullptr)), setup.seed);
+    host = GuestToHost(folder + random_map::MapFileName(setup.title), recomp::PathAccess::kWrite);
+    if (host.empty()) {
+      SettingsResult(3, "The maps folder cannot be written.", "");
+      return;
+    }
+    if (!Exists(host)) break;
+    if (settings.seed != 0 || i == 100) {
+      SettingsResult(3, random_map::MapFileName(setup.title) + " already exists: choose another seed.", "");
+      return;
+    }
+    do setup.seed = RandomSeed(); while (setup.seed == 0);
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(host).parent_path(), ec);
+  random_map::GeneratedMap map;
+  std::string err;
+  const uint64_t t0 = SDL_GetTicks();
+  const bool ok = random_map::GenerateMap(*catalog, setup, map, &err, nullptr) &&
+                  random_map::WriteNewFile(host, map.file, &err);
+  std::printf("h4: random map settings: seed %u, size %d, %zu players: %s (%llu ms, %d attempts) %s\n",
+              setup.seed, setup.size, setup.players.size(), ok ? "made" : err.c_str(),
+              (unsigned long long)(SDL_GetTicks() - t0), map.attempts, ok ? host.c_str() : "");
+  if (!ok) {
+    SettingsResult(3, err.empty() ? "Could not make the map." : err, "");
+    return;
+  }
+  SettingsResult(2, "", random_map::MapFileName(setup.title));
+}
+
 }  // namespace
 
 bool TakeRandomMapRedraw() { return g_redraw_requested.exchange(false); }
 
 bool RandomMapShown() { return g_shown; }
+
+bool RandomMapPanelOpen() { return g_open; }
 
 bool RandomMapTyping() {
   std::lock_guard<std::mutex> lock(g_mu);
@@ -624,6 +733,38 @@ void StartLoading() {
 #else
   if (g_load.compare_exchange_strong(idle, 1)) std::thread(Load).detach();
 #endif
+}
+
+
+// The settings panel's map (random_map_ui.h): its own job and state (SettingsWorker above). The
+// game's data is read from the caller's frame first when it has not been (the Switch's Load runs
+// there; elsewhere a thread of its own, at once).
+bool RandomMapSettingsStart(const RandomMapSettings& settings) {
+  {
+    std::lock_guard<std::mutex> lock(g_settings_mu);
+    if (g_settings_state == 1) return false;  // one at a time
+    g_settings_state = 1;
+    g_settings_message.clear();
+    g_settings_file.clear();
+  }
+  StartLoading();
+  std::thread([settings] { SettingsWorker(settings); }).detach();
+  return true;
+}
+
+int RandomMapSettingsState() {
+  std::lock_guard<std::mutex> lock(g_settings_mu);
+  return g_settings_state;
+}
+
+std::string RandomMapSettingsMessage() {
+  std::lock_guard<std::mutex> lock(g_settings_mu);
+  return g_settings_message;
+}
+
+std::string RandomMapSettingsFile() {
+  std::lock_guard<std::mutex> lock(g_settings_mu);
+  return g_settings_file;
 }
 
 const random_map::Image* AdventureRightBorder() {
@@ -744,6 +885,7 @@ bool RandomMapPass(bool shown, int l, int t, int r, int b, const std::string& fo
     g_edit_wanted = false;
     if (!g_open && !g_job) EditSelected(folder);
   }
+  if (g_open_panel.exchange(false)) g_open_wanted = true;  // (the settings' tab: the panel itself)
   if (g_open_wanted) {
     g_open_wanted = false;
     LoadTemplates(folder);
@@ -827,4 +969,12 @@ bool RandomMapPass(bool shown, int l, int t, int r, int b, const std::string& fo
   return written;
 }
 
+// The settings' Random map tab: the frame shows the generator panel once this is taken
+// (RandomMapPass' shown), whether a scenario list is up or not — and opens it (g_open_panel).
+void RandomMapRequestOpen() {
+  g_open_request = true;
+  g_open_panel = true;
+}
+
+bool TakeRandomMapOpenRequest() { return g_open_request.exchange(false); }
 }  // namespace h4

@@ -32,7 +32,9 @@ void SetLanguageChoice(const std::string& lang, const std::string& saved_path);
 // `notice`: drawn in the frame's notice overlay rather than the badge: the random map generator
 // uses the badge over the scenario list, so the two are up at once (resolution.cpp's
 // UpdateMenuOverlays).
-void ShowLanguageButton(bool shown, int x, int y, int left = -1, bool notice = false);
+// `anchor_left`: (x, y) is the gear's bottom left corner, not its top right.
+void ShowLanguageButton(bool shown, int x, int y, int left = -1, bool notice = false,
+                        bool anchor_left = false);
 // The Mac, Linux and Android apps: the app started again as it was (a new language applied at its
 // start).
 void RestartApp();
@@ -58,7 +60,7 @@ void StartSaveSync(const std::string& data_dir);
 #else
 // Elsewhere (the plain desktop builds) no button.
 inline void SetLanguageChoice(const std::string&, const std::string&) {}
-inline void ShowLanguageButton(bool, int, int, int = -1, bool = false) {}
+inline void ShowLanguageButton(bool, int, int, int = -1, bool = false, bool = false) {}
 #endif
 
 }  // namespace h4

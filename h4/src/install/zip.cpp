@@ -27,6 +27,41 @@ namespace {
 
 namespace fs = std::filesystem;
 
+bool IsUtf8(const std::string& s) {
+  for (size_t i = 0; i < s.size();) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    size_t n = 0;
+    unsigned cp = 0;
+    if (c < 0x80) {
+      ++i;
+      continue;
+    }
+    if ((c & 0xE0) == 0xC0) {
+      n = 2;
+      cp = c & 0x1Fu;
+    } else if ((c & 0xF0) == 0xE0) {
+      n = 3;
+      cp = c & 0x0Fu;
+    } else if ((c & 0xF8) == 0xF0) {
+      n = 4;
+      cp = c & 0x07u;
+    } else {
+      return false;
+    }
+    if (i + n > s.size()) return false;
+    for (size_t k = 1; k < n; ++k) {
+      const unsigned char cc = static_cast<unsigned char>(s[i + k]);
+      if ((cc & 0xC0) != 0x80) return false;
+      cp = (cp << 6) | (cc & 0x3Fu);
+    }
+    if ((n == 2 && cp < 0x80) || (n == 3 && cp < 0x800) || (n == 4 && cp < 0x10000) ||
+        cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+      return false;
+    i += n;
+  }
+  return true;
+}
+
 uint32_t Rd32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
@@ -131,10 +166,11 @@ bool UnzipOpened(std::FILE* f, const std::string& dest_dir,
     e.local = Rd32(&cd[p + 42]);
     if (p + 46 + nl > cd.size()) break;
     e.name.assign(reinterpret_cast<const char*>(&cd[p + 46]), nl);
-    // A name without the UTF-8 flag (bit 11 of the flags) is in the archiver's own code page. The
-    // data archives made on Windows in Chinese have GBK names, which the host's file system (a
-    // UTF-8 one on Android) must get as UTF-8.
-    if (!(Rd16(&cd[p + 8]) & 0x0800u)) e.name = recomp::hle::ansi::GuestToHost(e.name);
+    // The game lists the names with its GB2312 dialog font and opens the files with the same
+    // bytes, so the names have to be GBK on disk. The data archive carries UTF-8 names (it is
+    // made from the UTF-8 data pack): write those as GBK, so the game's dialogs show them. A
+    // name that is not UTF-8 (an archive made on Windows keeps its GBK names) is left as it is.
+    if (IsUtf8(e.name)) e.name = recomp::hle::ansi::HostToGuest(e.name);
     entries.push_back(std::move(e));
     total += entries.back().uncomp;
     p += 46 + size_t(nl) + el + cl;
@@ -339,6 +375,132 @@ bool UnzipFd(int fd, const std::string& dest_dir,
   }
   std::remove(tmp.c_str());
   return ok;
+}
+
+namespace {
+
+void Put16(std::string* out, uint32_t v) {
+  out->push_back(char(v & 0xFFu));
+  out->push_back(char((v >> 8) & 0xFFu));
+}
+
+void Put32(std::string* out, uint32_t v) {
+  out->push_back(char(v & 0xFFu));
+  out->push_back(char((v >> 8) & 0xFFu));
+  out->push_back(char((v >> 16) & 0xFFu));
+  out->push_back(char((v >> 24) & 0xFFu));
+}
+
+bool ReadAllBytes(const std::string& path, std::string* out) {
+  std::FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) return false;
+  char buf[64 * 1024];
+  for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) out->append(buf, n);
+  const bool ok = !std::ferror(f);
+  std::fclose(f);
+  return ok;
+}
+
+}  // namespace
+
+bool ZipFolder(const std::string& dir, const std::string& zip_path, std::string* error) {
+  std::error_code ec;
+  std::vector<std::string> names;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code fec;  // this file's (a fresh one: the iterator's ec is another matter)
+    if (!it->is_regular_file(fec)) continue;
+    const std::string name = it->path().filename().string();  // the bytes the file system holds
+    if (name.empty() || name.size() > 0xFFFFu) continue;
+    names.push_back(name);
+  }
+  if (ec) {
+    *error = "The saved games' folder could not be read.";
+    return false;
+  }
+  std::sort(names.begin(), names.end());
+  if (names.empty()) {
+    *error = "no saved games";
+    return false;
+  }
+  std::FILE* out = std::fopen(zip_path.c_str(), "wb");
+  if (!out) {
+    *error = "The backup file could not be written.";
+    return false;
+  }
+  std::string central;
+  uint64_t off = 0;
+  bool ok = true;
+  for (const std::string& name : names) {
+    std::string data;
+    if (!ReadAllBytes((fs::path(dir) / name).string(), &data) || data.size() > 0xFFFFFFFEu) {
+      ok = false;
+      break;
+    }
+    const uint32_t size = uint32_t(data.size());
+    const uint32_t crc = uint32_t(crc32(0, reinterpret_cast<const Bytef*>(data.data()), uInt(size)));
+    std::string local;
+    Put32(&local, 0x04034b50u);  // the local header
+    Put16(&local, 20);           // version needed
+    Put16(&local, 0);            // flags: the name keeps the bytes it has (no UTF-8 flag)
+    Put16(&local, 0);            // method: stored
+    Put16(&local, 0);            // time
+    Put16(&local, 0);            // date
+    Put32(&local, crc);
+    Put32(&local, size);         // compressed
+    Put32(&local, size);         // uncompressed
+    Put16(&local, uint32_t(name.size()));
+    Put16(&local, 0);  // extra
+    local += name;
+    if (std::fwrite(local.data(), 1, local.size(), out) != local.size() ||
+        std::fwrite(data.data(), 1, data.size(), out) != data.size()) {
+      ok = false;
+      break;
+    }
+    std::string rec;
+    Put32(&rec, 0x02014b50u);  // its central directory record
+    Put16(&rec, 20);           // made by
+    Put16(&rec, 20);           // needed
+    Put16(&rec, 0);            // flags
+    Put16(&rec, 0);            // method
+    Put16(&rec, 0);            // time
+    Put16(&rec, 0);            // date
+    Put32(&rec, crc);
+    Put32(&rec, size);
+    Put32(&rec, size);
+    Put16(&rec, uint32_t(name.size()));
+    Put16(&rec, 0);  // extra
+    Put16(&rec, 0);  // comment
+    Put16(&rec, 0);  // disk
+    Put16(&rec, 0);  // internal attrs
+    Put32(&rec, 0);  // external attrs
+    Put32(&rec, uint32_t(off));
+    rec += name;
+    central += rec;
+    off += local.size() + data.size();
+  }
+  if (ok) {
+    const uint32_t cd_size = uint32_t(central.size());
+    const uint32_t cd_off = uint32_t(off);
+    std::string end;
+    Put32(&end, 0x06054b50u);  // the end of central directory
+    Put16(&end, 0);            // this disk
+    Put16(&end, 0);            // the central directory's disk
+    Put16(&end, uint32_t(names.size()));
+    Put16(&end, uint32_t(names.size()));
+    Put32(&end, cd_size);
+    Put32(&end, cd_off);
+    Put16(&end, 0);  // comment
+    if (std::fwrite(central.data(), 1, central.size(), out) != central.size() ||
+        std::fwrite(end.data(), 1, end.size(), out) != end.size())
+      ok = false;
+  }
+  std::fclose(out);
+  if (!ok) {
+    std::remove(zip_path.c_str());
+    if (error->empty()) *error = "The backup file could not be written.";
+    return false;
+  }
+  return true;
 }
 
 }  // namespace h4::install

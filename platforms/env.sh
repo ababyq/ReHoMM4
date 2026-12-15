@@ -127,14 +127,30 @@ else
     *) NDK_HOST=darwin-x86_64 ;;
   esac
   TC="$ANDROID_NDK/toolchains/llvm/prebuilt/$NDK_HOST"
+  # arm64-v8a for devices; H4_ANDROID_ABI=x86_64 builds for the emulator (its own cache: the
+  # device build's stays as it is).
+  ANDROID_ABI="${H4_ANDROID_ABI:-arm64-v8a}"
+  if [[ $ANDROID_ABI == x86_64 ]]; then
+    ANDROID_TRIPLE=x86_64-linux-android
+    ANDROID_FFMPEG_ARCH=x86_64
+    MOBILE_CACHE="$ROOT/.cache/outputs/android-x86_64"
+    PREFIX="$MOBILE_CACHE/prefix"
+  else
+    ANDROID_ABI=arm64-v8a
+    ANDROID_TRIPLE=aarch64-linux-android
+    ANDROID_FFMPEG_ARCH=aarch64
+  fi
+  export ANDROID_ABI ANDROID_TRIPLE
   CMAKE_TARGET_ARGS=(-DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake"
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared
+    -DANDROID_ABI="$ANDROID_ABI" -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared
     -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_FIND_ROOT_PATH="$PREFIX")
-  FFMPEG_TARGET_ARGS=(--enable-cross-compile --target-os=android --arch=aarch64
-    --cc="$TC/bin/aarch64-linux-android$ANDROID_API-clang"
-    --cxx="$TC/bin/aarch64-linux-android$ANDROID_API-clang++"
+  FFMPEG_TARGET_ARGS=(--enable-cross-compile --target-os=android --arch="$ANDROID_FFMPEG_ARCH"
+    --cc="$TC/bin/$ANDROID_TRIPLE$ANDROID_API-clang"
+    --cxx="$TC/bin/$ANDROID_TRIPLE$ANDROID_API-clang++"
     --nm="$TC/bin/llvm-nm" --ar="$TC/bin/llvm-ar" --ranlib="$TC/bin/llvm-ranlib"
     --strip="$TC/bin/llvm-strip" --sysroot="$TC/sysroot")
+  # The emulator build has no nasm: the decoders' C code is quick enough (as the Mac's x86_64 build).
+  [[ $ANDROID_ABI == x86_64 ]] && FFMPEG_TARGET_ARGS+=(--disable-x86asm)
 fi
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"   # never the host's .pc files
 unset PKG_CONFIG_PATH

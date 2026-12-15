@@ -5,13 +5,22 @@
 #include <SDL3/SDL.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 #include "app_ui/native.h"
+#include "install/zip.h"
 #include "menu_button.h"
+#include "runtime/hle/ansi.h"
 #include "ui_text.h"
 
 static jstring JString(JNIEnv* env, const std::string& s);
@@ -74,6 +83,25 @@ std::string CallString(const char* name) {
 
 void CallVoid(const char* name) {
   Call(name, "()V", [](JNIEnv* env, jclass cls, jmethodID m) { env->CallStaticVoidMethod(cls, m); });
+}
+
+// A boolean call with one boolean (HeroesActivity.h4SavesExport: false when one is running).
+bool CallBoolZ(const char* name, bool arg) {
+  bool r = false;
+  Call(name, "(Z)Z", [&](JNIEnv* env, jclass cls, jmethodID m) {
+    r = env->CallStaticBooleanMethod(cls, m, jboolean(arg));
+  });
+  return r;
+}
+
+// The backup's state (HeroesActivity.h4SavesExportState/h4SavesImportState: "<state>\n<detail>",
+// native.h's 0 idle, 1 working, 2 done, 3 failed): the state, the detail (may be empty) in `detail`.
+int BackupState(const char* name, std::string* detail) {
+  const std::string st = CallString(name);
+  const size_t nl = st.find('\n');
+  const std::string code = nl == std::string::npos ? st : st.substr(0, nl);
+  if (detail) *detail = nl == std::string::npos ? std::string() : st.substr(nl + 1);
+  return std::atoi(code.c_str());
 }
 
 }  // namespace
@@ -147,6 +175,34 @@ void DownloadApk(const std::string& url, const std::string& tag) {
   });
 }
 
+// The saved games' backup (native.h): HeroesActivity's side of it, the work on its own thread.
+bool HasSaveBackup() { return true; }
+
+bool StartSaveExport(bool zip) { return CallBoolZ("h4SavesExport", zip); }
+
+bool StartSaveImport() {
+  bool started = false;
+  Call("h4SavesImport", "()Z",
+       [&](JNIEnv* env, jclass cls, jmethodID m) { started = env->CallStaticBooleanMethod(cls, m); });
+  return started;
+}
+
+int SaveExportState(std::string* detail) { return BackupState("h4SavesExportState", detail); }
+
+int SaveImportState(std::string* detail) { return BackupState("h4SavesImportState", detail); }
+
+// Importing maps (native.h): HeroesActivity's side, the same state convention as the backups'.
+std::string MapsFolder() { return CallString("h4MapsFolder"); }
+
+bool StartMapImport() {
+  bool started = false;
+  Call("h4MapsImport", "()Z",
+       [&](JNIEnv* env, jclass cls, jmethodID m) { started = env->CallStaticBooleanMethod(cls, m); });
+  return started;
+}
+
+int MapImportState(std::string* detail) { return BackupState("h4MapsImportState", detail); }
+
 }  // namespace h4::native
 
 // A Java string of UTF-8 `s` (by UTF-16: NewStringUTF takes Java's modified UTF-8, which has no
@@ -189,4 +245,165 @@ extern "C" JNIEXPORT jstring JNICALL Java_games_hazzard_heroes4_HeroesActivity_h
   }
   const std::string e = Utf8(env, english);
   return JString(env, h4::TrIn(Utf8(env, lang), e.c_str(), a));
+}
+
+// The saved games' backup (HeroesActivity's h4SavesZip/h4SavesFiles/h4SavesImportFd): the saves'
+// names on the device are GBK, which Java's zip and file classes would replace, so the backup's
+// archive and the import's unpacking are done here, over the paths' and entries' bytes. The saves'
+// folder is passed in (not looked up through the game's thread's JNI: this runs on a thread of the
+// backup's own).
+namespace {
+
+// True: `s` is valid UTF-8 text (a name that came out of the GBK conversion).
+bool IsUtf8Text(const std::string& s) {
+  for (size_t i = 0; i < s.size();) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    size_t n = 0;
+    if (c < 0x80) {
+      ++i;
+      continue;
+    }
+    if ((c & 0xE0) == 0xC0) n = 2;
+    else if ((c & 0xF0) == 0xE0) n = 3;
+    else if ((c & 0xF8) == 0xF0) n = 4;
+    else return false;
+    if (i + n > s.size()) return false;
+    for (size_t k = 1; k < n; ++k)
+      if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
+    i += n;
+  }
+  return true;
+}
+
+bool ReadFdBytes(int fd, std::string* out) {
+  if (fd < 0) return false;
+#if defined(_WIN32)
+  const int copy = _dup(fd);
+  std::FILE* f = copy < 0 ? nullptr : _fdopen(copy, "rb");
+#else
+  std::FILE* f = fdopen(dup(fd), "rb");
+#endif
+  if (!f) return false;
+  char buf[64 * 1024];
+  for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) out->append(buf, n);
+  const bool ok = !std::ferror(f);
+  std::fclose(f);
+  return ok;
+}
+
+bool EndsWith(const std::string& s, const char* tail) {
+  const size_t n = std::char_traits<char>::length(tail);
+  return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
+}
+
+bool NameIsH4s(std::string name) {
+  for (char& c : name)
+    if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+  return EndsWith(name, ".h4s");
+}
+
+// A save's name over the one of its name (a POSIX rename replaces it; elsewhere the old one goes
+// first).
+bool MoveOver(const std::filesystem::path& from, const std::filesystem::path& to) {
+  std::error_code ec;
+  std::filesystem::rename(from, to, ec);
+  if (!ec) return true;
+  std::filesystem::remove(to, ec);
+  std::filesystem::rename(from, to, ec);
+  return !ec;
+}
+
+}  // namespace
+
+// The export as one .zip: `saves_dir` packed into `tmp_path` (the settings then copy it into the
+// phone's Downloads); the path when made, "!" and why when not.
+extern "C" JNIEXPORT jstring JNICALL Java_games_hazzard_heroes4_HeroesActivity_h4SavesZip(
+    JNIEnv* env, jclass, jstring saves_dir, jstring tmp_path) {
+  const std::string dir = Utf8(env, saves_dir);
+  const std::string out = Utf8(env, tmp_path);
+  std::string error;
+  if (dir.empty() || out.empty() || !h4::install::ZipFolder(dir, out, &error))
+    return JString(env, "!" + (error.empty() ? std::string("no saved games") : error));
+  return JString(env, out);
+}
+
+// The export as files: each save copied into `tmp_dir` under an ASCII name (the settings publish it
+// under the name this returns), one "tmp<TAB>utf8 name" line each; "" when there are none.
+extern "C" JNIEXPORT jstring JNICALL Java_games_hazzard_heroes4_HeroesActivity_h4SavesFiles(
+    JNIEnv* env, jclass, jstring saves_dir, jstring tmp_dir) {
+  namespace fs = std::filesystem;
+  const std::string dir = Utf8(env, saves_dir);
+  const std::string tmp = Utf8(env, tmp_dir);
+  if (dir.empty() || tmp.empty()) return JString(env, "");
+  std::error_code ec;
+  std::vector<std::string> names;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code fec;  // this file's (a fresh one: the iterator's ec is another matter)
+    if (it->is_regular_file(fec)) names.push_back(it->path().filename().string());
+  }
+  if (ec) return JString(env, "");
+  std::sort(names.begin(), names.end());
+  fs::create_directories(tmp, ec);
+  std::string listing;
+  int n = 0;
+  for (const std::string& name : names) {
+    const std::string ascii = "save-" + std::to_string(++n) + ".h4s";
+    if (!fs::copy_file(fs::path(dir) / name, fs::path(tmp) / ascii, fs::copy_options::overwrite_existing, ec))
+      continue;
+    const std::string shown = recomp::hle::ansi::GuestToHost(name);
+    const std::string display = IsUtf8Text(shown) && !shown.empty() ? shown : ascii;
+    listing += ascii + "\t" + display + "\n";
+  }
+  return JString(env, listing);
+}
+
+// The import of one picked file: `name` empty when it is a .zip backup (unpacked aside, its saves
+// moved in), else the save's own name (a .h4s the picker handed over, put under that name as GBK).
+// "<count>\n<why when it failed>".
+extern "C" JNIEXPORT jstring JNICALL Java_games_hazzard_heroes4_HeroesActivity_h4SavesImportFd(
+    JNIEnv* env, jclass, jstring saves_dir, jint fd, jstring utf8_name) {
+  namespace fs = std::filesystem;
+  const std::string dir = Utf8(env, saves_dir);
+  const std::string name = Utf8(env, utf8_name);
+  if (dir.empty() || fd < 0) return JString(env, "0\nThe saved games' folder is not ready.");
+  std::error_code ec;
+  if (name.empty()) {
+    const std::string aside = dir + ".import";
+    fs::remove_all(aside, ec);
+    std::string error;
+    if (!h4::install::UnzipFd(fd, aside, nullptr, &error)) return JString(env, "0\n" + error);
+    int count = 0;
+    for (fs::directory_iterator it(aside, ec), end; !ec && it != end; it.increment(ec)) {
+      if (!it->is_regular_file(ec)) continue;
+      const std::string entry = it->path().filename().string();
+      if (!NameIsH4s(entry)) continue;
+      if (MoveOver(it->path(), fs::path(dir) / entry)) ++count;
+    }
+    fs::remove_all(aside, ec);
+    if (count == 0) return JString(env, "0\nno saved games in the picked files");
+    return JString(env, std::to_string(count) + "\n");
+  }
+  std::string data;
+  if (!ReadFdBytes(fd, &data)) return JString(env, "0\nThe picked file could not be read.");
+  // The save's name as the game writes it: GBK on the device.
+  std::string raw = recomp::hle::ansi::HostToGuest(name);
+  if (raw.empty() || raw == "." || raw == ".." || raw.find('/') != std::string::npos)
+    return JString(env, "0\nThe picked file's name is not usable.");
+  const fs::path tmp = fs::path(dir) / (".import-" + raw + ".tmp");
+  const fs::path target = fs::path(dir) / raw;
+  {
+    std::FILE* f = std::fopen(tmp.string().c_str(), "wb");
+    if (!f) return JString(env, "0\nThe saved games' folder could not be written.");
+    const bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+    std::fclose(f);
+    if (!ok) {
+      fs::remove(tmp, ec);
+      return JString(env, "0\nThe saved games' folder could not be written.");
+    }
+  }
+  if (!MoveOver(tmp, target)) {
+    fs::remove(tmp, ec);
+    return JString(env, "0\ncannot write " + name);
+  }
+  return JString(env, "1\n");
 }

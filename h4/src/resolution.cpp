@@ -60,6 +60,7 @@
 #include "runtime/hle/ddraw_impl.h"
 #include "runtime/hle/present.h"
 #include "runtime/log.h"
+#include "runtime/lifted.h"
 #include "runtime/runtime.h"
 
 // The game's Options dialog chooses the layout (800x600, 1024x768 or 1280x1024; renderer.h's
@@ -1245,9 +1246,135 @@ bool MainMenuAlone() {
   static std::string last;
   if (seen != last) {
     WarnF("h4: screens: %s\n", seen.c_str());
+    if (Env("WINDOW_LOG")) {
+      ForChildren(top, [](uint32_t w) {
+        WarnF("h4: window %08X %s visible=%d\n", w, ClassOf(w).c_str(),
+              GPtr(w + kVisible)[0] ? 1 : 0);
+      });
+    }
     last = seen;
   }
   return menu && !other;
+}
+
+// After a retreat the game destroys the combat window but leaves it on the
+// screen stack: clicks go to the destroyed object (its class word is no longer
+// an image address, so the call is skipped) and the map never sees them again.
+// Walk the screen stack and unlink such children: nothing else will ever
+// remove them.
+int DropStaleIn(uint32_t parent, int depth) {
+  if (depth > 6) return 0;
+  const uint32_t head = Rd32(parent + kChildren);
+  if (!head) return 0;
+  int dropped = 0;
+  uint32_t node = Rd32(head);
+  for (int i = 0; node != head && i < 500; i++) {
+    const uint32_t next = Rd32(node), prev = Rd32(node + 4);
+    const uint32_t w = Rd32(node + 8);
+    uint32_t vt = 0;
+    if (w >= 0x10000 && g_proc->mem.IsCommitted(w)) vt = Rd32(w);
+    if (!vt || vt < 0x401000u || vt > 0xAD6000u) {
+      WarnF("h4: dead window %08X (class %08X) unlinked from the screen stack\n", w, vt);
+      GPtr(prev)[0] = next;
+      GPtr(next + 4)[0] = prev;
+      dropped++;
+    } else {
+      dropped += DropStaleIn(w, depth + 1);
+    }
+    node = next;
+  }
+  return dropped;
+}
+
+// Log the screen stack once (H4_STACK_LOG=1) when a dead window turns up: the
+// report then says where the object was, not only that it was there.
+void LogStackOnce(uint32_t parent, int depth) {
+  static bool done = false;
+  if (done) return;
+  done = true;
+  const uint32_t head = Rd32(parent + kChildren);
+  if (!head) return;
+  uint32_t node = Rd32(head);
+  for (int i = 0; node != head && i < 200; i++) {
+    const uint32_t w = Rd32(node + 8);
+    uint32_t vt = 0, vt8 = 0;
+    if (w >= 0x10000 && g_proc->mem.IsCommitted(w)) vt = Rd32(w), vt8 = Rd32(w + 8);
+    const bool live = vt >= 0x401000u && vt <= 0xAD6000u;
+    WarnF("h4: stack %*snode %08X w %08X class %08X%s%s [+8]=%08X\n", depth * 2, "", node,
+          w, vt, live ? " " : " (dead)", live ? ClassOf(w).c_str() : "", vt8);
+    if (vt >= 0x401000u && vt <= 0xAD6000u) LogStackOnce(w, depth + 1);
+    node = Rd32(node);
+  }
+}
+
+void DropStaleWindows() {
+  const uint32_t top = Rd32(kTopWindow);
+  if (!top) return;
+  const int n = DropStaleIn(top, 0);
+  if (n) LogStackOnce(top, 0);  // (once: the report says where it was)
+}
+
+// The battle's results over the combat window: a click on the results (its buttons take
+// the press and the release) reaches the combat window under it once the dialog is gone,
+// and after a retreat that window is stale (the fight's armies are gone: a use-after-free
+// crash). Hide the combat window while the results are up, so a click falls through to the
+// map instead. (The game closes the window itself after a won battle; after a retreat it
+// stays on the screen stack.)
+// After a retreat the game keeps the combat window on the screen stack (after a won
+// battle it closes it itself): once the results are gone and the window is still
+// there, unlink it so clicks stop reaching it. The window object is left allocated
+// (its battle reference stays with it, so the battle object is not freed under it).
+bool GuestOk(uint32_t a) { return a >= 0x10000u && g_proc->mem.IsCommitted(a); }
+void UnlinkChild(uint32_t parent, uint32_t target) {
+  const uint32_t head = Rd32(parent + kChildren);
+  if (!GuestOk(head)) return;
+  uint32_t node = Rd32(head);
+  for (int i = 0; node != head && i < 500; i++) {
+    if (!GuestOk(node) || !GuestOk(node + 8)) return;
+    const uint32_t next = Rd32(node), prev = Rd32(node + 4);
+    if (Rd32(node + 8) == target) {
+      if (!GuestOk(prev) || !GuestOk(next) || !GuestOk(next + 4)) return;  // corrupt list: leave it
+      GPtr(prev)[0] = next;
+      GPtr(next + 4)[0] = prev;
+      return;
+    }
+    node = next;
+  }
+}
+
+void HideStaleCombatWindow() {
+  DropStaleWindows();
+  const uint32_t top = Rd32(kTopWindow);
+  if (!top) return;
+  static uint32_t blend_vt = 0, results_vt = 0;  // t_blend_window's, t_combat_results_dialog's
+  uint32_t combat = 0;
+  bool combat_visible = false, results = false;
+  ForChildren(top, [&](uint32_t w) {
+    const uint32_t vt = Rd32(w);
+    if (vt == kCombatWindowVtable) {
+      combat = w;
+      combat_visible = GPtr(w + kVisible)[0] != 0;
+      return;
+    }
+    if (!GPtr(w + kVisible)[0]) return;
+    if (vt == blend_vt || vt == results_vt) {
+      results = true;
+      return;
+    }
+    const std::string name = ClassOf(w);
+    if (name == ".?AVt_combat_results_dialog@@") results_vt = vt, results = true;
+    else if (name == ".?AVt_blend_window@@") blend_vt = vt, results = true;
+  });
+  static bool hidden = false;
+  static uint64_t hidden_at = 0;
+  if (results && combat && combat_visible && !hidden) {
+    GPtr(combat + kVisible)[0] = 0;
+    WarnF("h4: battle over: the combat window hidden (%08X; a click would reach the stale one)\n",
+          combat);
+    hidden = true;
+    hidden_at = SDL_GetTicks();
+  }
+  if (!combat) hidden = false;
 }
 
 // ---- the random map generator in the scenario list (random_map_ui.h)
@@ -1463,6 +1590,7 @@ void DumpFrameOnce() {
 
 void UpdateMenuOverlays(::recomp::Ctx& c) {
   DumpFrameOnce();
+  HideStaleCombatWindow();
   const uint32_t dialog = NewMapDialog();
   const bool menu = MainMenuAlone() && !dialog;
   if (menu && h4::SkipIntroMoviesNow()) h4::SkipIntroMovies(false);
@@ -1475,25 +1603,43 @@ void UpdateMenuOverlays(::recomp::Ctx& c) {
   const int menu_y = Wide() ? lay.t + 14 : 14;
   const int menu_left = Wide() ? lay.l + 14 : 14;
 
-  const Rect r = dialog ? RectOf(dialog) : Rect{0, 0, 0, 0};
+  static bool generator_wanted = false;  // the settings' Random map tab asked for the generator
+  static bool generator_seen = false;   // ...and the frame showed its panel (then the close is seen)
+  if (h4::TakeRandomMapOpenRequest()) generator_wanted = true, generator_seen = false;
+  const bool generator_open = dialog != 0 || generator_wanted;
+  const Rect r = dialog ? RectOf(dialog) : lay;
   std::string open;
-  if (h4::RandomMapPass(dialog != 0, r.l, r.t, r.r, r.b, dialog ? MapFolder(dialog) : std::string(),
+  if (h4::RandomMapPass(generator_open, r.l, r.t, r.r, r.b,
+                        dialog ? MapFolder(dialog) : std::string("C:\\Heroes4\\maps\\"),
                         dialog ? SelectedMap(dialog) : std::string(), &open) &&
       dialog) {
     if (!open.empty() && open != MapFolder(dialog)) SetMapFolder(c, dialog, open);
     ReadMapFolder(c, dialog);
   }
   if (dialog && h4::IsRandomMapsFolder(MapFolder(dialog))) NewestFirst(c, dialog);
-  // The settings gear: at the main menu's top right; during play at the top centre (the game's
-  // own buttons are in the top right corner there); over the scenario list at the top right too,
-  // where the list's frame is not. Its panel takes the clicks it gets before the game
+  if (h4::RandomMapPanelOpen()) generator_seen = true;
+  // Closed: only after its panel was really open (the data may still be read on the first passes;
+  // when the request was cleared then, the settings' Random map button did nothing at the main
+  // menu). The button stays on the frame (RandomMapShown), so the panel's close is what is seen.
+  if (generator_wanted && !dialog && generator_seen && !h4::RandomMapPanelOpen())
+    generator_wanted = false, generator_seen = false;
+  // The settings gear: at the main menu's and the scenario list's top right. During play it goes
+  // out of the map's way: on a screen wider than the 4:3 frame, into the side panel at the
+  // screen's top right corner (over the frame's side art, not the map); on a 4:3 screen, where
+  // the frame fills it, at the top centre as before (the game's own buttons are in the top right
+  // corner there). Its panel takes the clicks it gets before the game
   // (menu_button.h), so it can be opened anywhere. The gear and the generator's button share the
   // presentation badge, so while the generator is up (the scenario list) the gear is drawn in the
   // notice overlay over the badge, and the two are both on screen.
-  const bool generator = h4::RandomMapShown();
-  if (menu) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left);
+  const bool generator = h4::RandomMapShown() || generator_wanted;
+  // The generator's panel takes the presentation badge; the gear and the settings' panel are put
+  // in the notice overlay then, so that they are above it (and the game) rather than overwriting
+  // the generator's picture in the badge (which is why the panel did not come up: the gear's drawn
+  // badge replaced it, and the generator sends its picture only once).
+  if (menu) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left, generator);
   else if (dialog) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left, generator);
-  else h4::ShowLanguageButton(true, int(Rd32(kScreenW)) / 2 + 20, 14, -1, generator);
+  else  // during play: the play's bottom left corner, out of the map's way
+    h4::ShowLanguageButton(true, lay.l + 14, lay.b - 14 - 40, -1, generator, true);
 }
 
 void KeepWide(::recomp::Ctx& c) {
@@ -1545,9 +1691,16 @@ void KeepWide(::recomp::Ctx& c) {
 
 }  // namespace
 
+}  // namespace recomp::gen
+namespace recomp::gen {
+
 // A tap handled by the generator never reaches the game's drawing code. Update
 // the overlay from the message loop and present the existing frame immediately.
 void RefreshRandomMapOverlay(::recomp::Ctx& c) {
+  // Runs on every pass of the game's message loop, frames or not: the screen
+  // stack must be cleaned even while the game presents nothing (a click goes
+  // to a dead window and nothing draws).
+  HideStaleCombatWindow();
   if (!h4::TakeRandomMapRedraw()) return;
   UpdateMenuOverlays(c);
   KeepScreenKeyboard();
@@ -2365,3 +2518,4 @@ void ApplySidePanels(bool black) {
   recomp::gen::g_sides_changed.store(true);
 }
 }  // namespace h4
+

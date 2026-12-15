@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 union SDL_Event;  // (SDL3/SDL_events.h)
@@ -32,12 +33,46 @@ bool TakeRandomMapRedraw();
 // draws in the notice overlay, so the two are up at once (resolution.cpp's UpdateMenuOverlays).
 bool RandomMapShown();
 
+// Whether the panel itself is open (not only its button): the settings' Random map tab opened it
+// with no scenario list behind, and it is closed the same way there (resolution.cpp's request).
+bool RandomMapPanelOpen();
+
 // Whether a guest folder is the generated maps' (…\RandomMaps\): its list newest first.
 bool IsRandomMapsFolder(const std::string& folder);
 
 // The panel's seed field is being typed in: the on-screen keyboard is wanted (resolution.cpp's
 // KeepScreenKeyboard; the browser's page keyboard is asked for here).
 bool RandomMapTyping();
+
+// The app's settings panel ("Random map" tab): one map made with the settings here, on a worker
+// thread, from the game's data (random_map/generator.h), written to the generated maps' folder
+// (RandomMaps in the game's maps folder). The scenario list's own random map (RandomMapPass) is
+// not used: its state is left alone, and the two may run at once.
+struct RandomMapSettings {
+  uint32_t seed = 0;   // 0: one drawn for the map
+  int size = 152;      // one of 76, 152, 228, 304 (or its index 0 to 3); else the nearest
+  int players = 2;     // 2 to 6: the first human, the rest computers
+  bool underground = false;
+  int monsters = 1;    // 0 weak, 1 normal, 2 strong, 3 one of them by the seed
+  int water = 1;       // 0 none, 1 normal, 2 islands, 3 one of them by the seed
+  bool obelisks = true;
+};
+
+// Starts making the map (the game's data is read first when it has not been: the state stays 1);
+// false when a map is being made already (State() 1).
+bool RandomMapSettingsStart(const RandomMapSettings& settings);
+// 0 idle, 1 working, 2 done (File()), 3 failed (Message()).
+int RandomMapSettingsState();
+// Why it failed ("" otherwise): English, short, for the panel to show as it is.
+std::string RandomMapSettingsMessage();
+// The file written, its name in the maps folder ("" until done): rm_<date>_<time>_<seed>.h4c.
+std::string RandomMapSettingsFile();
+
+// The settings' Random map tab: shows the game's own generator panel (the scenario list's), with
+// no scenario list behind it. Taken once by the frame that shows it (RandomMapPass' shown).
+void RandomMapRequestOpen();
+bool TakeRandomMapOpenRequest();
+
 
 // The game's own font (font.prose_antique.<size>: 16, or 20 to 36 by 2), read with the
 // generator's data on a thread of its own when first asked for: null until it is there (or for

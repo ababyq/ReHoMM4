@@ -31,9 +31,28 @@ import java.util.concurrent.LinkedBlockingQueue;
 public class HeroesActivity extends SDLActivity {
     private static final int PICK_FILES = 0x4834;
     private static final int PICK_GAME_FOLDER = 0x4835;  // an installed game (h4PickFilesBegin(true))
+    private static final int PICK_SAVES = 0x4836;        // a saved games' backup (h4SavesImport)
+    private static final int PICK_MAPS = 0x4838;        // the maps to import (h4MapsImport)
     private static final String GOG_SUCCESS = "https://embed.gog.com/on_login_success";
     private static final LinkedBlockingQueue<String> loginResult = new LinkedBlockingQueue<>();
     private static final LinkedBlockingQueue<String[]> pickResult = new LinkedBlockingQueue<>();
+
+    // The saved games' backup (the settings' Saved games page, native.h; here the game's thread starts
+    // it and asks how it is going, as the other panels do): the saves copied into the phone's
+    // Downloads (Download/ReHOMM4), and a backup copied back into the game's saved games' folder. The
+    // work is on a thread of its own: "<state>\n<detail>" (0 idle, 1 working, 2 done, 3 failed).
+    private static final String BACKUP_FOLDER = "Download/ReHOMM4";
+    private static final Object backupLock = new Object();
+    private static volatile boolean pickingSaves;  // the import's picker is up (onResume: a lost result)
+    private static int exportState, importState;  // backupLock
+    private static String exportDetail = "", importDetail = "";  // backupLock
+
+    // The maps' import (the settings' Maps > Import map page; native.h's MapsFolder/StartMapImport/
+    // MapImportState): the picked files copied into the maps' folder, "<state>\n<detail>" as above.
+    private static final Object mapsLock = new Object();
+    private static volatile boolean pickingMaps;
+    private static int mapsState;  // mapsLock
+    private static String mapsDetail = "";  // mapsLock
 
     @Override
     protected void onCreate(android.os.Bundle b) {
@@ -163,6 +182,290 @@ public class HeroesActivity extends SDLActivity {
     public static String h4SyncedFolder() {
         String s = SaveSync.syncedFolderLabel();
         return s == null ? "" : s;
+    }
+
+    // ---- The saved games' backup (native.h: HasSaveBackup/StartSaveExport/StartSaveImport/
+    // SaveExportState/SaveImportState): the saves' names on the device are GBK, which Java's zip and
+    // file classes would replace U+FFFD, so the archive's entries and the import's unpacking are done
+    // by native code (menu_button_android.cpp: h4SavesZip/h4SavesFiles/h4SavesImportFd); this side
+    // only hands the files over and publishes them into Downloads, where the file manager shows them.
+
+    static native String h4SavesZip(String savesDir, String tmpPath);
+    static native String h4SavesFiles(String savesDir, String tmpDir);
+    static native String h4SavesImportFd(String savesDir, int fd, String name);
+
+    private static String backupState(int state, String detail) {
+        return state + "\n" + detail;
+    }
+
+    // Starts an export: `zip`: one .zip with every save; else each save as it is, in a folder named
+    // for the time. False: one is already running.
+    public static boolean h4SavesExport(final boolean zip) {
+        final HeroesActivity a = self();
+        if (a == null) return false;
+        synchronized (backupLock) {
+            if (exportState == 1) return false;
+            exportState = 1;
+            exportDetail = "";
+        }
+        final android.content.Context ctx = a.getApplicationContext();
+        Thread t = new Thread(() -> {
+            int st = 3;
+            String detail;
+            try {
+                detail = exportSaves(ctx, zip);
+                st = 2;
+            } catch (Exception e) {
+                detail = whyOf(e);
+            } catch (Throwable err) {  // an Error too: the state must not stay "working"
+                detail = String.valueOf(err);
+            }
+            synchronized (backupLock) {
+                exportState = st;
+                exportDetail = detail;
+            }
+        }, "h4-save-export");
+        t.setDaemon(true);
+        t.start();
+        return true;
+    }
+
+    public static String h4SavesExportState() {
+        synchronized (backupLock) {
+            return backupState(exportState, exportDetail);
+        }
+    }
+
+    // Starts the import: the system's file picker; its result (onActivityResult) copies the saves
+    // into the game's saved games' folder. False: one is already running.
+    public static boolean h4SavesImport() {
+        final HeroesActivity a = self();
+        if (a == null) return false;
+        synchronized (backupLock) {
+            if (importState == 1) return false;
+            importState = 1;
+            importDetail = "";
+        }
+        pickingSaves = true;
+        a.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                a.startActivityForResult(i, PICK_SAVES);
+            } catch (Exception e) {
+                pickingSaves = false;
+                synchronized (backupLock) {
+                    importState = 3;
+                    importDetail = "no file picker";
+                }
+            }
+        });
+        return true;
+    }
+
+    public static String h4SavesImportState() {
+        synchronized (backupLock) {
+            return backupState(importState, importDetail);
+        }
+    }
+
+    // A file into the phone's Downloads (the folder the file manager shows): Android 10+'s MediaStore
+    // entry "Download/ReHOMM4[/<under>]/<name>"; where it went.
+    private static String publishToDownloads(android.content.Context ctx, String name, String under,
+                                             java.io.File src) throws Exception {
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,
+                name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip") ? "application/zip"
+                                                                       : "application/octet-stream");
+        v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                android.os.Environment.DIRECTORY_DOWNLOADS + "/ReHOMM4" + (under.isEmpty() ? "" : "/" + under));
+        android.net.Uri uri = ctx.getContentResolver().insert(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        if (uri == null) throw new Exception("Downloads is not writable");
+        try (java.io.OutputStream os = ctx.getContentResolver().openOutputStream(uri);
+             java.io.InputStream in = new java.io.FileInputStream(src)) {
+            if (os == null) throw new Exception("Downloads is not writable");
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
+        } catch (Exception e) {
+            ctx.getContentResolver().delete(uri, null, null);
+            throw e;
+        }
+        return BACKUP_FOLDER + (under.isEmpty() ? "" : "/" + under) + "/" + name;
+    }
+
+    private static void deleteTree(java.io.File f) {
+        java.io.File[] kids = f.listFiles();
+        if (kids != null) for (java.io.File k : kids) deleteTree(k);
+        f.delete();
+    }
+
+    // The export itself, off the game's thread: every save into a Downloads entry (one .zip, or a
+    // folder of its own); what the settings show: where it went, as the file manager shows it.
+    private static String exportSaves(android.content.Context ctx, boolean zip) throws Exception {
+        final String savesDir = h4SavesFolder();
+        if (savesDir.isEmpty()) throw new Exception("saves folder not ready");
+        final java.io.File tmp = new java.io.File(ctx.getCacheDir(), "saves-export");
+        deleteTree(tmp);
+        if (!tmp.mkdirs() && !tmp.isDirectory()) throw new Exception("no temporary folder");
+        final String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.ROOT)
+                                     .format(new java.util.Date());
+        String went;
+        if (zip) {
+            java.io.File out = new java.io.File(tmp, "ReHOMM4-saves-" + stamp + ".zip");
+            String r = h4SavesZip(savesDir, out.getPath());
+            if (r == null || r.startsWith("!"))
+                throw new Exception(r == null ? "export failed" : r.substring(1));
+            went = publishToDownloads(ctx, "ReHOMM4-saves-" + stamp + ".zip", "", out);
+        } else {
+            java.io.File dir = new java.io.File(tmp, "files");
+            String listing = h4SavesFiles(savesDir, dir.getPath());
+            if (listing == null || listing.isEmpty()) throw new Exception("no saved games");
+            int count = 0;
+            went = "";
+            for (String line : listing.split("\n")) {
+                if (line.isEmpty()) continue;
+                int tab = line.indexOf('\t');
+                if (tab < 0) continue;
+                String ascii = line.substring(0, tab), shown = line.substring(tab + 1);
+                String name = shown.isEmpty() ? ascii : shown;
+                if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".h4s")) name += ".h4s";
+                went = publishToDownloads(ctx, name, stamp, new java.io.File(dir, ascii));
+                count++;
+            }
+            if (count == 0) throw new Exception("no saved games");
+        }
+        deleteTree(tmp);
+        return went;
+    }
+
+    // The import itself, off the game's thread: each picked .h4s, each .zip's .h4s entries, copied
+    // into the saved games' folder (over the ones of the same names) by native code, which keeps the
+    // names' GBK bytes; how many were copied.
+    private static int importSaves(android.content.Context ctx, ArrayList<Uri> uris) throws Exception {
+        final String savesDir = h4SavesFolder();
+        if (savesDir.isEmpty()) throw new Exception("saves folder not ready");
+        android.content.ContentResolver cr = ctx.getContentResolver();
+        int count = 0;
+        String why = "no saved games in the picked files";
+        for (Uri u : uris) {
+            String name = bareName(pickName(cr, u));
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            if (!lower.endsWith(".zip") && !lower.endsWith(".h4s")) continue;
+            try (android.os.ParcelFileDescriptor pfd = cr.openFileDescriptor(u, "r")) {
+                if (pfd == null) continue;
+                String r = h4SavesImportFd(savesDir, pfd.getFd(), lower.endsWith(".zip") ? "" : name);
+                if (r == null) continue;
+                int nl = r.indexOf('\n');
+                int n = 0;
+                try {
+                    n = Integer.parseInt((nl >= 0 ? r.substring(0, nl) : r).trim());
+                } catch (NumberFormatException e) {
+                    // not the "<count>" the native side answers: nothing came through
+                }
+                count += n;
+                if (n == 0 && nl >= 0 && nl + 1 < r.length()) why = r.substring(nl + 1);
+            } catch (Exception e) {
+                // unreadable: left out (the count says what came through)
+            }
+        }
+        if (count == 0) throw new Exception(why);
+        return count;
+    }
+
+    // ---- Importing maps (native.h: MapsFolder/StartMapImport/MapImportState): the game's own maps'
+    // folder, where the picked .h4c files are copied; New game > Scenario lists them.
+
+    public static String h4MapsFolder() {
+        final HeroesActivity a = self();
+        if (a == null) return "";
+        return new java.io.File(a.getExternalFilesDir(null), "player/data/h4/install/maps").getPath();
+    }
+
+    // Starts the import: the system's picker (several files). False: one is already running.
+    public static boolean h4MapsImport() {
+        final HeroesActivity a = self();
+        if (a == null) return false;
+        synchronized (mapsLock) {
+            if (mapsState == 1) return false;
+            mapsState = 1;
+            mapsDetail = "";
+        }
+        pickingMaps = true;
+        a.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                a.startActivityForResult(i, PICK_MAPS);
+            } catch (Exception e) {
+                pickingMaps = false;
+                synchronized (mapsLock) {
+                    mapsState = 3;
+                    mapsDetail = "no file picker";
+                }
+            }
+        });
+        return true;
+    }
+
+    public static String h4MapsImportState() {
+        synchronized (mapsLock) {
+            return mapsState + "\n" + mapsDetail;
+        }
+    }
+
+    // The import itself, off the game's thread: each picked file copied into the maps' folder.
+    private static int importMaps(android.content.Context ctx, ArrayList<Uri> uris) throws Exception {
+        final String folder = h4MapsFolder();
+        if (folder.isEmpty()) throw new Exception("maps folder not ready");
+        java.io.File dir = new java.io.File(folder);
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("cannot make the maps folder");
+        android.content.ContentResolver cr = ctx.getContentResolver();
+        int count = 0;
+        for (Uri u : uris) {
+            String name = bareName(pickName(cr, u));
+            if (name.isEmpty()) name = "map" + count;
+            java.io.File out = new java.io.File(dir, name.replace('/', '_').replace('\\', '_'));
+            try (java.io.InputStream in = cr.openInputStream(u);
+                 java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                if (in == null) continue;
+                byte[] buf = new byte[1 << 16];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                count++;
+            } catch (Exception e) {
+                // unreadable: left out (the count says what came through)
+            }
+        }
+        if (count == 0) throw new Exception("nothing could be copied");
+        return count;
+    }
+
+    private static String pickName(android.content.ContentResolver cr, Uri u) {
+        try (Cursor c = cr.query(u, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (Exception e) {
+            // the URI's own name
+        }
+        String n = u.getLastPathSegment();
+        return n != null ? n : "";
+    }
+
+    // The bare file name a picker's name ends in (".../saves.zip" -> "saves.zip").
+    private static String bareName(String name) {
+        int i = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        return i >= 0 ? name.substring(i + 1) : name;
+    }
+
+    // A short reason for the settings' panel (it adds the sentence around it).
+    private static String whyOf(Exception e) {
+        String m = e.getMessage();
+        return m == null || m.isEmpty() ? "failed" : m;
     }
 
     // The update's APK, downloaded by the system's DownloadManager into Downloads (its notification,
@@ -432,11 +735,40 @@ public class HeroesActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (picking && mLayout != null) {
+        if (mLayout == null) return;
+        if (picking) {
             mLayout.postDelayed(() -> {
                 if (picking && hasWindowFocus()) {
                     picking = false;
                     pickResult.offer(new String[0]);
+                }
+            }, 1500);
+        }
+        // The same lost result for the backups' and the maps' pickers: no answer leaves the import
+        // "working" for good (and a second import refused), so it is failed here as well.
+        if (pickingSaves) {
+            mLayout.postDelayed(() -> {
+                if (pickingSaves && hasWindowFocus()) {
+                    pickingSaves = false;
+                    synchronized (backupLock) {
+                        if (importState == 1) {
+                            importState = 3;
+                            importDetail = "no answer from the file picker";
+                        }
+                    }
+                }
+            }, 1500);
+        }
+        if (pickingMaps) {
+            mLayout.postDelayed(() -> {
+                if (pickingMaps && hasWindowFocus()) {
+                    pickingMaps = false;
+                    synchronized (mapsLock) {
+                        if (mapsState == 1) {
+                            mapsState = 3;
+                            mapsDetail = "no answer from the file picker";
+                        }
+                    }
                 }
             }, 1500);
         }
@@ -471,6 +803,84 @@ public class HeroesActivity extends SDLActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == SaveSync.PICK_FOLDER) {
             if (resultCode == RESULT_OK && data != null) SaveSync.picked(data.getData());
+            return;
+        }
+        if (requestCode == PICK_SAVES) {  // the backup's picker: imported off the UI thread
+            pickingSaves = false;
+            ArrayList<Uri> uris = new ArrayList<>();
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    for (int k = 0; k < data.getClipData().getItemCount(); k++)
+                        uris.add(data.getClipData().getItemAt(k).getUri());
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+            }
+            if (uris.isEmpty()) {  // cancelled: nothing done
+                synchronized (backupLock) {
+                    importState = 0;
+                    importDetail = "";
+                }
+                return;
+            }
+            final android.content.Context ctx = getApplicationContext();
+            Thread t = new Thread(() -> {
+                int st = 3;
+                String detail;
+                try {
+                    detail = String.valueOf(importSaves(ctx, uris));
+                    st = 2;
+                } catch (Exception e) {
+                    detail = whyOf(e);
+                } catch (Throwable err) {  // an Error too: the state must not stay "working"
+                    detail = String.valueOf(err);
+                }
+                synchronized (backupLock) {
+                    importState = st;
+                    importDetail = detail;
+                }
+            }, "h4-save-import");
+            t.setDaemon(true);
+            t.start();
+            return;
+        }
+        if (requestCode == PICK_MAPS) {  // the maps' picker: copied off the UI thread
+            pickingMaps = false;
+            ArrayList<Uri> uris = new ArrayList<>();
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    for (int k = 0; k < data.getClipData().getItemCount(); k++)
+                        uris.add(data.getClipData().getItemAt(k).getUri());
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+            }
+            if (uris.isEmpty()) {  // cancelled: nothing done
+                synchronized (mapsLock) {
+                    mapsState = 0;
+                    mapsDetail = "";
+                }
+                return;
+            }
+            final android.content.Context ctx = getApplicationContext();
+            Thread t = new Thread(() -> {
+                int st = 3;
+                String detail;
+                try {
+                    detail = String.valueOf(importMaps(ctx, uris));
+                    st = 2;
+                } catch (Exception e) {
+                    detail = whyOf(e);
+                } catch (Throwable err) {  // an Error too: the state must not stay "working"
+                    detail = String.valueOf(err);
+                }
+                synchronized (mapsLock) {
+                    mapsState = st;
+                    mapsDetail = detail;
+                }
+            }, "h4-map-import");
+            t.setDaemon(true);
+            t.start();
             return;
         }
         if (requestCode == PICK_GAME_FOLDER) {

@@ -2,6 +2,41 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## Unreleased
+
+The settings are four tabs now, each with its categories down the left and the page on the right:
+the basics, the saved games, the cheats and the random map. The saved games go into the phone's
+Downloads and back, the random map generator is the game's own, and the Chinese folder names in the
+scenario list read as Chinese.
+
+**Added / 新增**
+
+- 设置面板分为四个分页：基础设置、存档管理、金手指、随机地图。四个分页高度一致；分页内左侧是分类
+  （默认选中第一项），右侧是分类的内容。
+- 基础设置分五类：更新与关于、语言、画面、操作、存档同步。
+- 存档管理（Android）：把存档导出到手机的 `Download/ReHOMM4`（一个 `.zip`，或按文件放到以时间
+  命名的文件夹），也可以从系统的文件选择器导入 `.zip` 或 `.h4s`，覆盖写回游戏的存档文件夹。
+- 随机地图：设置里的分页改为打开游戏自带的生成器（与「新游戏 > 剧本」的「随机地图」按钮同一套），
+  生成的地图放进 `maps/RandomMaps`。
+- 金手指页为左右结构：左侧「英雄与地图 / 生物 / 物品」，右侧是该分类的指令。
+- 地图编辑器（数据包里的 `c_e_mod.exe`）的可行性与分阶段计划：`docs/map-editor-plan-zh.md`。
+
+**Changed / 变更**
+
+- 游玩时设置齿轮移出地图中央：宽屏放到屏幕左下角，4:3 屏也放在左下角（右上角是游戏自己的按钮）。
+- 菜单右上角只留一个设置图标（金手指并进设置的「金手指」分页，不再单独放星标）。
+- 设置面板打开时独占触摸：点到面板上不会再点到底下的地图（之前会同时响应）。
+- 手机启动图标改为方形（之前是自适应图标，被桌面的圆形遮罩裁成圆形）。
+- `SaveSync` 的文件夹选择请求码与安装器的目录选择码原来同值，现分开。
+
+**Fixed / 修复**
+
+- 剧本列表里的中文文件夹名不再乱码：导入数据包时把压缩包里的 UTF-8 名字写成 GBK（游戏按 GBK 读
+  名字、按同样的字节打开文件），中文目录现在显示为中文，点进去也不再崩。
+- ANSI 代码页转换里 ASCII 字符被错写成 `?`（整条路径变成问号，文件找不到），已修。
+- EQmod 数据包的 `heroes4.exe` 有分支跳到 `.text` 之后、按声明大小没被 lift 的代码（`0x96FF00`），
+  以前进游戏后闪退；已把该地址加进 `h4/lifter.manifest`，运行时也按实际数据映射 `.text`。
+
 ## 0.6.5
 
 The installer survives what phones actually hand it, the phone's panels are readable, and the

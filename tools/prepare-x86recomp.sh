@@ -10,8 +10,19 @@ if [[ -f "$X/src/runtime/dispatch.cpp" ]]; then
   # Existing staging trees predate this hook. Preserve other local runtime edits.
   patch="$ROOT/patches/x86recomp-zzzzzzzzzzzzz-guest-message-pump.patch"
   if ! git -C "$X" apply --reverse --check "$patch" 2>/dev/null; then
-    git -C "$X" apply "$patch"
+    # The staging tree may already carry the patch's changes plus further local
+    # edits in the same files (which break the hunks' context). Keep it as it is
+    # rather than failing the build.
+    git -C "$X" apply "$patch" 2>/dev/null ||
+      printf 'note: %s does not apply; keeping the staging tree as it is\n' \
+        "$(basename "$patch")" >&2
   fi
+  # The guest message pump is what makes the game draw and pump at all: a staging
+  # tree without it builds a binary that receives the messages but presents nothing.
+  # Check it, so a tree that lost the patch fails the build instead of the game.
+  git -C "$X" grep -q SetGuestMessagePumpHook -- src/runtime ||
+    { printf 'error: %s has no guest message pump (SetGuestMessagePumpHook); re-stage it\n' "$X" >&2
+      exit 1; }
   exit 0
 fi
 git clone -q "$URL" "$X"

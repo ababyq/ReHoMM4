@@ -25,7 +25,7 @@ android {
         if (!m.matches()) throw new GradleException("VERSION is not MAJOR.MINOR[.PATCH]: " + v)
         versionCode = m.group(1).toInteger() * 10000 + m.group(2).toInteger() * 100 + (m.group(3) ?: '0').toInteger()
         versionName = v
-        ndk { abiFilters 'arm64-v8a' }
+        ndk { abiFilters project.findProperty('abi') ?: 'arm64-v8a' }
     }
     sourceSets.main {
         java.srcDirs += [sdlJava]

@@ -557,9 +557,14 @@ std::string MobileSetup() {
     if (!d.empty() && usable(files + "/" + d)) {
       return use_game(files + "/" + d);
     }
-    if (!d.empty() && IsDir(files + "/" + d))
+    if (!d.empty() && IsDir(files + "/" + d)) {
       std::printf("h4: %s/%s is there but holds no game (an unfinished import?); the installer is offered\n",
                   files.c_str(), d.c_str());
+      if (std::getenv("H4_INSTALL_DEBUG"))
+        std::printf("h4: heroes4.exe: %s; h4mod.exe: %s\n",
+                    WhatIs(files + "/" + d + "/heroes4.exe").c_str(),
+                    WhatIs(files + "/" + d + "/h4mod.exe").c_str());
+    }
 #if defined(H4_SWITCH_APP)
     if (!d.empty()) std::printf("h4: looked for the game in %s/%s: %s\n", files.c_str(), d.c_str(), WhatIs(files + "/" + d).c_str());
 #endif
@@ -688,7 +693,37 @@ int main(int argc, char** argv) {
   mkdir("sdmc:/switch/ReHoMM4", 0777);
 #endif
   std::string game_dir, game_args;
+  // Testing on a device: adb shell am start ... --es args "--env=H4_TEST_INPUT=/path" or
+  // --test-input=/path, the script the runtime's <ID>_TEST_INPUT replays; --env=NAME=VALUE
+  // passes one variable (Android has no environment to set). Both are taken out of argv.
+  for (int i = 1; i < argc; i++) {
+    if (!std::strncmp(argv[i], "--env=", 6)) {
+      std::string kv = argv[i] + 6;
+      const size_t eq = kv.find('=');
+      if (eq != std::string::npos) {
+#if defined(_WIN32)
+        _putenv_s(kv.substr(0, eq).c_str(), kv.c_str() + eq + 1);
+#else
+        setenv(kv.substr(0, eq).c_str(), kv.c_str() + eq + 1, 1);
+#endif
+      }
+      for (int k = i; k + 1 < argc; k++) argv[k] = argv[k + 1];
+      argc--, i--;
+    } else if (!std::strncmp(argv[i], "--test-input=", 13)) {
+#if defined(_WIN32)
+      _putenv_s("H4_TEST_INPUT", argv[i] + 13);
+#else
+      setenv("H4_TEST_INPUT", argv[i] + 13, 1);
+#endif
+      for (int k = i; k + 1 < argc; k++) argv[k] = argv[k + 1];
+      argc--, i--;
+    }
+  }
   if (const char* e = std::getenv("H4_GAME_DIR")) game_dir = e;
+  if (std::getenv("H4_INSTALL_DEBUG")) {
+    const char* g = std::getenv("H4_GAME_DIR");
+    std::fprintf(stderr, "h4: H4_GAME_DIR env %s; game_dir '%s'\n", g ? g : "(unset)", game_dir.c_str());
+  }
 #if defined(__ANDROID__)
   // The Java side (HttpGet, the file picker, ...): looked up here, on SDL's main thread, which
   // can see the app's classes; the installer did it only when it ran, so with the game already
@@ -743,6 +778,22 @@ int main(int argc, char** argv) {
     return 2;
   }
   while (game_dir.size() > 1 && game_dir.back() == '/') game_dir.pop_back();
+#if defined(H4_MOBILE) && !defined(_WIN32)
+  // The app shell has no console: keep the log beside the game (the previous run's goes to
+  // h4-port.log.1), so the game's and the runtime's reports and the crash's backtrace can be read
+  // with adb. (Android's stderr would otherwise go nowhere.)
+  {
+    const std::string log = game_dir + "/h4-port.log";
+    std::remove((log + ".1").c_str());
+    std::rename(log.c_str(), (log + ".1").c_str());
+    const int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+      dup2(fd, 1);
+      dup2(fd, 2);
+      close(fd);
+    }
+  }
+#endif
   std::fprintf(stderr, "h4: game dir: %s\n", game_dir.c_str());
   if (const char* t = std::getenv("H4_TRACE")) recomp::g_trace = *t && *t != '0';
 #if !defined(H4_MOBILE)
