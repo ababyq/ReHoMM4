@@ -2,12 +2,15 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
-## Unreleased
+## 0.6.6
 
 The settings are four tabs now, each with its categories down the left and the page on the right:
 the basics, the saved games, the cheats and the random map. The saved games go into the phone's
 Downloads and back, the random map generator is the game's own, and the Chinese folder names in the
-scenario list read as Chinese.
+scenario list read as Chinese. On phones the settings panel no longer closes by itself the moment
+it opens, the panels are scaled to the screen and scroll, the launcher icon is the new square one,
+and the game no longer freezes when a battle is left with Retreat (it kept a hidden combat window
+that took the next click).
 
 **Added / 新增**
 
