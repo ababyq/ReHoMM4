@@ -75,6 +75,10 @@ replace 007A3A40 missile_dtor
 replace 007DD8D0 flight_tick
 replace 007DD690 flight_dtor
 
+# The battle-over routine (retreat included) is hooked by the mod into a
+# code cave whose final `ret` is a continuation, not a return (src/battle_over.cpp).
+replace 00572F90 battle_over_run
+
 # EQmod (Equilibris 3.5 / ¶«·½¾íÖá) hook targets. The mod rewrites 133 places
 # in .text to jmp into code caves (PE header page 0x400000-0x400FFF and the
 # .text raw tail 0x96F300-0x96FFFF); a tail jmp is not discovered as a call,

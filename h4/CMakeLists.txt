@@ -42,7 +42,7 @@ recomp_add_lifted(h4_lifted "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 if(TARGET h4_lifted)
   option(H4_DEBUG_HOOKS "Dev instrumentation of lifted functions (needs the replace lines in lifter.manifest)" OFF)
   set(_h4_sources src/main.cpp src/hle_extra.cpp src/resolution.cpp src/smooth.cpp
-      src/mod_loader.cpp)
+      src/battle_over.cpp src/mod_loader.cpp)
   list(APPEND _h4_sources src/directplay/dpnet.cpp src/directplay/net.c)
   set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS H4_DIRECTPLAY)
   if(H4_DEBUG_HOOKS)

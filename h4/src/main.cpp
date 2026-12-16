@@ -804,6 +804,11 @@ int main(int argc, char** argv) {
     std::rename(log.c_str(), (log + ".1").c_str());
     const int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
+#if defined(__ANDROID__)
+      // The phone gives the app's own files 0640 whatever the umask says: the adb shell must be
+      // able to read the log of a device that hung (test builds; the report is the whole point).
+      fchmod(fd, 0644);
+#endif
       dup2(fd, 1);
       dup2(fd, 2);
       close(fd);

@@ -2,6 +2,24 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.7
+
+Retreat after a battle no longer freezes the game. The freeze was EQmod's hook on the battle-over
+routine: it jumps into a code cave and comes back with a plain `ret` to the middle of the routine
+(0x57321A), which the lifted code took as a return to the caller - the caller then walked the combat
+window's listener list through a wrong pointer. `h4/src/battle_over.cpp` now wraps the routine and
+carries on at that continuation. The port's own log under Android is readable from adb too.
+
+**Fixed / 修复**
+
+- 战斗后点「逃跑」不再卡住。真正的原因：EQmod 在「战斗结束」流程（`f_00572F90`）里用代码洞（code
+  cave）跳出去，再用 `ret` 回到原函数的中间（`0x57321A`）；lift 出来的代码把这个 `ret` 当成返回调用者，
+  于是调用方（`f_00633390`）拿到错误的窗口指针，遍历监听者链表时读到 `0xA0F0A0F0`，消息被丢弃、画面卡死。
+  现在由 `h4/src/battle_over.cpp` 包住该函数：它从代码洞提前回来时（栈帧还在）就在 `0x57321A`（`f_0057321A`）
+  接着跑完，直到正常尾声返回。
+- 手机上的移植日志 `game/h4-port.log` 与看门狗转储在打开后设为 0644：系统按 umask 给应用文件 0640，
+  之前卡住时 adb 读不到日志。
+
 ## 0.6.6
 
 The settings are four tabs now, each with its categories down the left and the page on the right:
