@@ -130,7 +130,13 @@ void LoadLayout(const std::string& data_dir, const std::string& fallback, const 
   g_dir = data_dir;
   g_layout_file = file;
   const std::string saved = ReadWord(data_dir + "/" + file);
-  const bool chosen = saved == "800" || saved == "1024" || saved == "1280";
+  bool chosen = saved == "800" || saved == "1024" || saved == "1280";
+#if defined(__ANDROID__)
+  // The Android app keeps the 1280x1024 layout (resolution.cpp's LayoutAllowed: the mod's battle
+  // screens are laid out for the 1280x1024 interface): a smaller layout saved by an earlier
+  // version is not taken, the device's default stands.
+  if (saved != "1280") chosen = false;
+#endif
   const std::string layout = chosen ? saved : fallback;
   setenv("H4_LAYOUT", layout.c_str(), 0);  // (the environment's wins)
   const char* e = std::getenv("H4_LAYOUT");

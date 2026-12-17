@@ -478,11 +478,14 @@ std::string MobileSetup() {
 #if defined(__ANDROID__) || defined(__APPLE__)
   h4::LoadRenderer(data);  // before the graphics device is made
 #endif
-  // The layout when none is chosen: 1024x768 on phones and tablets (in their browsers too),
-  // 1280x1024 on desktops whose screen has the pixels for it (else 1024x768); the Switch 800x600
-  // in the hands and 1024x768 on the TV, each kept apart.
+  // The layout when none is chosen: 1280x1024 on the Android app (the mod's battle screens are
+  // laid out for the 1280x1024 interface: at 1024x768 the top and bottom ranks are cut off by
+  // the screen edges, so the Options dialog keeps that layout there; resolution.cpp), 1024x768
+  // on iOS phones and tablets (in their browsers too), 1280x1024 on desktops whose screen has
+  // the pixels for it (else 1024x768); the Switch 800x600 in the hands and 1024x768 on the TV,
+  // each kept apart.
 #if defined(__ANDROID__)
-  h4::LoadLayout(data, "1024");
+  h4::LoadLayout(data, "1280");
 #elif defined(__APPLE__) && TARGET_OS_IOS
   h4::LoadLayout(data, "1024");
 #elif defined(H4_SWITCH_APP)

@@ -199,10 +199,23 @@ Screen& MutableScreen() {
 }
 const Screen& TheScreen() { return MutableScreen(); }
 
+// Whether the app offers the layout (SwitchLayout, the Options dialog's choice): the Android app
+// only 1280x1024, the mod's battle screens being laid out for the 1280x1024 interface (at
+// 1024x768 the top and bottom ranks are cut off by the screen edges, at 800x600 more); the other
+// apps all three.
+bool LayoutAllowed(int width) {
+#if defined(__ANDROID__)
+  if (width != 1280) return false;
+#else
+  (void)width;
+#endif
+  return width == 800 || width == 1024 || width == 1280;
+}
+
 // "wide" only: the layout switched to `width`'s (800, 1024 or 1280, the Options dialog's choice).
 bool SwitchLayout(int width) {
   const char* e = Env("RESOLUTION");
-  if (!e || std::strcmp(e, "wide") || (width != 800 && width != 1024 && width != 1280) || width == kLayoutW)
+  if (!e || std::strcmp(e, "wide") || !LayoutAllowed(width) || width == kLayoutW)
     return false;
   kLayoutW = width;
   kLayoutH = width == 800 ? 600 : width == 1024 ? 768 : 1024;
@@ -2316,8 +2329,16 @@ void f_007CA0D0(::recomp::Ctx& c) {
   const uint32_t eax = c.eax, ecx = c.ecx;
   std::vector<uint32_t> off = g_resolution_buttons;
 #if defined(H4_LAYOUT_CHOICE)
-  // The apps: the three switch the layout (set_mode below).
-  if (TheScreen().layouts && off.size() == 3) off.clear();
+  // The apps: the three switch the layout (set_mode below); where the app keeps one layout
+  // (LayoutAllowed) the others are left disabled. The group adds them 800, 1024, 1280 in that
+  // order (its "800", "1024", "1280_1024" labels).
+  if (TheScreen().layouts && off.size() == 3) {
+    std::vector<uint32_t> keep;
+    constexpr int kWidths[3] = {800, 1024, 1280};
+    for (int i = 0; i < 3; ++i)
+      if (!LayoutAllowed(kWidths[i])) keep.push_back(off[size_t(i)]);
+    off.swap(keep);
+  }
 #endif
 #if !defined(H4_DESKTOP_APP)
   if (g_fullscreen_box) off.push_back(g_fullscreen_box);  // ticked (read_setting), not to be changed
@@ -2449,9 +2470,9 @@ void f_008D3750(::recomp::Ctx& c) {
 #endif
   // The Options dialog's 800x600 / 1024x768 / 1280x1024 (phones, tablets, the Switch; wide): the
   // layout switched, the adventure frame put back in the old one first (the game lays it out anew
-  // for the new one).
+  // for the new one). Only the layouts the app offers (LayoutAllowed; Android: 1280x1024 only).
   if (const int w = int(Rd32(args)); (Rd32(args + 8) & 0xFF) && s.layouts && w != kLayoutW &&
-      (w == 800 || w == 1024 || w == 1280)) {
+      LayoutAllowed(w)) {
     if (g_widened) Unwiden(c, g_widened);
     SwitchLayout(int(Rd32(args)));
   }
@@ -2518,4 +2539,3 @@ void ApplySidePanels(bool black) {
   recomp::gen::g_sides_changed.store(true);
 }
 }  // namespace h4
-

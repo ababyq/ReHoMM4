@@ -2,6 +2,21 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.8
+
+The Android app now lays its screens out for 1280x1024, the size the mod's battle fields are laid
+out for: the battlefield is complete at the top and the bottom again. On phones the game starts
+on 1280x1024 and the Options screen's smaller resolutions are disabled there. The side panels
+the app carries (the wing pictures beside the centred screens) are built into the APK, so wide
+screens show the wings instead of black sides.
+
+**Fixed / 修复**
+
+- 安卓默认按 1280x1024 布局。EQmod 的战斗布阵是按 1280x1024 排的，1024x768 下战场顶部和底部会被切掉
+  （敌方英雄的旗子、最后一队兵看不全）。这版安卓端默认就是 1280x1024（两侧由翅膀图填满）；选项里
+  800x600、1024x768 两个按钮在安卓上不可选，其他平台不受影响。
+- APK 里带上了两侧的翅膀图（`assets/wings`），宽屏两侧不再是一片黑。
+
 ## 0.6.7
 
 Retreat after a battle no longer freezes the game. The freeze was EQmod's hook on the battle-over
