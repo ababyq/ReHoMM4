@@ -1,0 +1,1365 @@
+// ReHoMM4 map editor UI + renderer.
+// Runs inside the bundle after h4c.js (classic script, no modules), so the h4c helpers
+// (TC, H4Text, loadH4c, saveH4c, newMapDoc, makeObject, setOwner, rowRanges, ...) are in scope.
+//
+// Coordinates: x = map row (file i32), y = map column (file i32).  The playable cells are a
+// diamond: row x holds columns [first, end).  On screen the map is an isometric square:
+//   screenX = ox + (y - x) * d,  screenY = oy + (y + x) * d   (d = half tile diagonal in px)
+// so every cell is a diamond and neighbouring cells share edges.
+(function () {
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const CAT = (window.H4_CATALOG && window.H4_CATALOG.models) ? window.H4_CATALOG : { models: [], heroes: [] };
+const canvas = $('map');
+const stage = $('stage');
+const ctx = canvas.getContext('2d');
+
+/* ================================================================ tables */
+
+const COLORS = [
+  { v: 0, name: '红', css: '#d94a3d' },
+  { v: 1, name: '蓝', css: '#4a7fe0' },
+  { v: 2, name: '绿', css: '#3fa34d' },
+  { v: 3, name: '橙', css: '#e08a2e' },
+  { v: 4, name: '紫', css: '#9a5bd6' },
+  { v: 5, name: '青', css: '#2fa8a0' },
+  { v: 6, name: '无主', css: '#8a8798' },
+];
+const ownerCss = (v) => (v != null && COLORS[v]) ? COLORS[v].css : '#8a8798';
+const SIZE_LABEL = { 76: '小型', 152: '中型', 228: '大型', 304: '巨型' };
+const DIFF_LABEL = ['简单', '普通', '困难', '专家', '不可能'];
+
+const TERRAIN_CSS = ['#2f6f9f', '#4d8a3a', '#8a7a4a', '#4a6b45', '#4a3a3a', '#d8e0e8', '#d9c27a', '#7a5c3a',
+  '#3a3f4a', '#3d86b8', '#c2452a', '#a8d8e8', '#7a5fbf', '#5fae6a', '#5f7fcf', '#6a5a78', '#bf5f4a', '#7fae4a', '#6a5a4a'];
+
+const TYPE_LABEL = {
+  town: '城镇', random_town: '随机城镇', mine: '矿井', abandoned_mine: '废弃矿井', vein: '矿脉',
+  weekly_material_generator: '周期资源点', random_weekly_material_generator: '随机周期资源点',
+  material_pile: '资源堆', random_material_pile: '随机资源堆', treasure: '宝箱/资源',
+  creature_dwelling: '生物巢穴', random_creature_dwelling: '随机巢穴', random_monster: '随机怪物',
+  random_random_monster: '随机怪物', creature_bank: '生物宝库',
+  artifact: '宝物', artifact_pile: '宝物堆', random_artifact: '随机宝物', random_potion: '随机药水',
+  random_staff: '随机法杖', random_tome: '随机魔法书',
+  shrine: '神龛', random_shrine: '随机神龛', magic_gem: '魔法宝石', mana_recharger: '魔法恢复点',
+  fountain: '泉水', academy: '学院', arena: '竞技场', coliseum: '角斗场', mercenary_camp: '佣兵营',
+  sphinx: '狮身人面像', training_grounds: '训练场', tree_of_knowledge: '知识之树', sacred_grove: '神圣泉',
+  sanctuary: '庇护所', blacksmith: '铁匠铺', trading_post: '贸易站', tavern: '酒馆', seers_hut: '先知小屋',
+  teacher: '学者', random_teacher: '随机学者', temple: '神庙', random_temple: '随机神庙',
+  conservatory: '魔法学院', random_conservatory: '随机魔法学院', mage_guilds: '法师公会',
+  school: '技能学院', idol_of_fortune: '幸运图腾', faerie_ring: '仙女环', clover_field: '三叶草地',
+  rainbow: '彩虹', oyster: '牡蛎', campfire: '篝火', medicine_wagon: '医疗车', pandoras_box: '潘多拉魔盒',
+  cartographer: '制图师', eye_of_the_magi: '法师之眼', hut_of_the_magi: '法师小屋', tower: '驱雾塔',
+  blattner_stone: '幸运石',
+  border_guard: '边境守卫', border_gate: '边境大门', chain: '锁链', garrison: '驻军', quest_guard: '任务守卫',
+  quest_gate: '任务门', keymaster_tent: '钥匙大师', teleporter_entrance: '传送门(入口)',
+  teleporter_exit: '传送门(出口)', gateway: '通道', subterranean_gate: '地底之门', ferry: '渡船',
+  whirlpool: '漩涡', bridge: '桥', pathfinder: '探路者', movement_booster: '移动增益', lighthouse: '灯塔',
+  windmill: '风车', buoy: '浮标', port: '港口', shipyard: '船厂', shipwreck_survivor: '沉船幸存者',
+  victory_flag: '胜利旗帜', carryover_hero: '继承英雄', prison: '监狱',
+  event_trigger: '事件触发器', sign: '路牌', deletion_marker: '删除标记',
+  obelisk: '方尖碑', obelisk_marker: '方尖碑标记',
+  decorative: '装饰', nothing: '障碍/围栏', flotsam: '漂浮物', dolphin_school: '海豚', ocean_bottle: '漂流瓶',
+  corpse: '尸体',
+};
+
+const TYPE_ICON = {
+  town: '🏰', random_town: '🏰', mine: '⛏️', abandoned_mine: '⛏️', vein: '⛏️',
+  weekly_material_generator: '⛏️', random_weekly_material_generator: '⛏️', material_pile: '💰',
+  random_material_pile: '💰', treasure: '🎁', creature_dwelling: '🐉', random_creature_dwelling: '🐉',
+  random_monster: '👾', random_random_monster: '👾', creature_bank: '🏛️',
+  artifact: '💎', artifact_pile: '💎', random_artifact: '💎', random_potion: '🧪', random_staff: '🪄',
+  random_tome: '📖', shrine: '⛩️', random_shrine: '⛩️', magic_gem: '🔮', mana_recharger: '🔮',
+  fountain: '⛲', academy: '📚', arena: '⚔️', coliseum: '⚔️', mercenary_camp: '🏕️', sphinx: '🗿',
+  training_grounds: '🏋️', tree_of_knowledge: '🌳', sacred_grove: '🌳', sanctuary: '🕊️', blacksmith: '🔨',
+  trading_post: '🏪', tavern: '🍺', seers_hut: '🔮', teacher: '🧑‍🏫', random_teacher: '🧑‍🏫', temple: '🛕',
+  random_temple: '🛕', conservatory: '🏫', random_conservatory: '🏫', mage_guilds: '🏫', school: '📜',
+  idol_of_fortune: '🗿', faerie_ring: '🧚', clover_field: '🍀', rainbow: '🌈', oyster: '🦪', campfire: '🔥',
+  medicine_wagon: '🛒', pandoras_box: '📦', cartographer: '🗺️', eye_of_the_magi: '👁️',
+  hut_of_the_magi: '🛖', tower: '🗼', blattner_stone: '🍀',
+  border_guard: '🛡️', border_gate: '🚧', chain: '⛓️', garrison: '🏯', quest_guard: '🛡️', quest_gate: '🚧',
+  keymaster_tent: '⛺', teleporter_entrance: '🌀', teleporter_exit: '🌀', gateway: '🌀',
+  subterranean_gate: '🕳️', ferry: '⛴️', whirlpool: '🌪️', bridge: '🌉', pathfinder: '🧭',
+  movement_booster: '👢', lighthouse: '🗼', windmill: '🌬️', buoy: '🛟', port: '⚓', shipyard: '🚢',
+  shipwreck_survivor: '🧍', victory_flag: '🚩', carryover_hero: '🦸', prison: '🔒',
+  event_trigger: '⚡', sign: '🪧', deletion_marker: '💣', obelisk: '🗿', obelisk_marker: '📍',
+  decorative: '🌲', nothing: '🧱', flotsam: '🪵', dolphin_school: '🐬', ocean_bottle: '🍾', corpse: '💀',
+};
+
+const HERO_CLASS = {
+  0: '骑士', 1: '牧师', 2: '领主', 3: '法师', 4: '死亡骑士', 5: '亡灵巫师',
+  6: '盗贼', 7: '术士', 8: '射手', 9: '德鲁伊', 10: '野蛮人', 255: '特殊英雄',
+};
+
+const CATS = [
+  { id: 'all', name: '全部' },
+  { id: 'hero', name: '英雄' },
+  { id: 'town', name: '城镇', types: ['town', 'random_town'] },
+  { id: 'mine', name: '矿井资源', types: ['mine', 'abandoned_mine', 'vein', 'weekly_material_generator', 'random_weekly_material_generator', 'material_pile', 'treasure', 'random_material_pile'] },
+  { id: 'creature', name: '生物巢穴', types: ['creature_dwelling', 'random_creature_dwelling', 'random_monster', 'random_random_monster', 'creature_bank'] },
+  { id: 'art', name: '宝物', types: ['artifact', 'artifact_pile', 'random_artifact', 'random_potion', 'random_staff', 'random_tome'] },
+  { id: 'magic', name: '魔法增益', types: ['shrine', 'random_shrine', 'magic_gem', 'mana_recharger', 'fountain', 'academy', 'arena', 'coliseum', 'mercenary_camp', 'sphinx', 'training_grounds', 'tree_of_knowledge', 'sacred_grove', 'sanctuary', 'blacksmith', 'trading_post', 'tavern', 'seers_hut', 'teacher', 'random_teacher', 'temple', 'random_temple', 'conservatory', 'random_conservatory', 'mage_guilds', 'school', 'idol_of_fortune', 'faerie_ring', 'clover_field', 'rainbow', 'oyster', 'campfire', 'medicine_wagon', 'pandoras_box', 'cartographer', 'eye_of_the_magi', 'hut_of_the_magi', 'tower', 'blattner_stone'] },
+  { id: 'guard', name: '守卫通道', types: ['border_guard', 'border_gate', 'chain', 'garrison', 'quest_guard', 'quest_gate', 'keymaster_tent', 'teleporter_entrance', 'teleporter_exit', 'gateway', 'subterranean_gate', 'ferry', 'whirlpool', 'bridge', 'pathfinder', 'movement_booster', 'lighthouse', 'windmill', 'buoy', 'port', 'shipyard', 'shipwreck_survivor', 'victory_flag', 'carryover_hero', 'prison'] },
+  { id: 'event', name: '事件标志', types: ['event_trigger', 'sign', 'deletion_marker'] },
+  { id: 'shroud', name: '驱雾方尖碑', types: ['obelisk', 'obelisk_marker'] },
+  { id: 'deco', name: '装饰环境', types: ['decorative', 'nothing', 'flotsam', 'dolphin_school', 'ocean_bottle', 'corpse'] },
+  { id: 'other', name: '其它' },
+];
+const EXCLUDED_TYPES = new Set(['system_object', 'path_arrow', 'selection_ring']);
+const TYPE_CAT = {};
+for (const c of CATS) if (c.types) for (const t of c.types) TYPE_CAT[t] = c.id;
+
+let ALL_ITEMS = [];
+let ITEM_BY_KEY = new Map();
+let CAT_RANK = {};
+
+function shortModel(model) {
+  const parts = String(model || '').split('.');
+  return parts.length > 1 ? parts[parts.length - 1] : String(model || '对象');
+}
+
+function buildPalette() {
+  ALL_ITEMS = [];
+  CATS.forEach((c, i) => { CAT_RANK[c.id] = i; });
+  // heroes first
+  (CAT.heroes || []).forEach((h, i) => {
+    const item = {
+      key: 'h:' + i, name: h.name || ('英雄' + (i + 1)), sub: '英雄 · ' + (HERO_CLASS[h.cls] || ('职业 ' + h.cls)),
+      icon: '🦸', type: 'hero', cat: 'hero', count: h.count, rank: i,
+      template: { model: '', modelRaw: null, kind: [], body: h.body, ownerAt: 2, isArmy: true, owner: null },
+    };
+    ALL_ITEMS.push(item);
+  });
+  const models = (CAT.models || []).filter((m) => !EXCLUDED_TYPES.has(m.type));
+  models.sort((a, b) => String(a.model).localeCompare(String(b.model)));
+  for (const m of models) {
+    const cat = TYPE_CAT[m.type] || 'other';
+    ALL_ITEMS.push({
+      key: 'm:' + m.model, name: m.model, sub: TYPE_LABEL[m.type] || m.type, icon: TYPE_ICON[m.type] || '⬜',
+      type: m.type, cat, count: m.total, rank: 0,
+      template: { model: m.model, modelRaw: null, kind: m.kinds, body: m.body, ownerAt: m.ownerAt, isArmy: false, owner: null },
+    });
+  }
+  for (const it of ALL_ITEMS) ITEM_BY_KEY.set(it.key, it);
+}
+
+/* ================================================================ state */
+
+const S = {
+  doc: null, G: null, path: null, saveName: '', builtin: false, dirty: false,
+  mode: 'select',
+  sel: null, moving: false,
+  place: null, placeOwner: 'auto',
+  terrain: { terrain: 1, subtype: 0, road: 0 },
+  brush: 1,
+  level: 0,
+  d: 12, ox: 0, oy: 0, fitD: 12,
+  undo: [], redo: [],
+  maps: [], mapsLoaded: false,
+  pal: { cat: 'all', q: '' },
+  stroke: null,
+};
+const ptrs = new Map();
+let drag = null;
+let pinch = null;
+
+/* ================================================================ geometry */
+
+function mapGeom(doc) {
+  const N = doc.rules.size;
+  const rr = rowRanges(N);
+  const first = new Int32Array(N), end = new Int32Array(N), off = new Int32Array(N);
+  let per = 0, umin = 1e9, umax = -1e9, vmin = 1e9, vmax = -1e9;
+  for (let x = 0; x < N; x++) {
+    let a = rr[x][0], b = rr[x][1];
+    if (a == null || b == null) { a = 0; b = 0; }
+    if (b > a && (a < 0 || b > N)) { a = clamp(a, 0, N); b = clamp(b, 0, N); }
+    first[x] = a; end[x] = b; off[x] = per; per += b - a;
+    if (b > a) {
+      umin = Math.min(umin, a - x); umax = Math.max(umax, b - 1 - x);
+      vmin = Math.min(vmin, a + x); vmax = Math.max(vmax, b - 1 + x);
+    }
+  }
+  return { N, first, end, off, per, umin, umax, vmin, vmax };
+}
+
+function tileAt(x, y, lv) {
+  const G = S.G;
+  if (!G || x < 0 || x >= G.N || y < G.first[x] || y >= G.end[x]) return -1;
+  return (lv | 0) * G.per + G.off[x] + (y - G.first[x]);
+}
+
+function cellOf(x, y) {
+  const G = S.G;
+  if (!G || x < 0 || x >= G.N) return false;
+  return y >= G.first[x] && y < G.end[x];
+}
+
+function pickCell(px, py) {
+  const G = S.G;
+  if (!G) return null;
+  const u = (px - S.ox) / S.d, v = (py - S.oy) / S.d;
+  const xf = (v - u) / 2, yf = (v + u) / 2;
+  const x0 = Math.floor(xf), y0 = Math.floor(yf);
+  let best = null, bd = 1e9;
+  for (let ax = 0; ax <= 1; ax++) {
+    for (let ay = 0; ay <= 1; ay++) {
+      const x = x0 + ax, y = y0 + ay;
+      if (!cellOf(x, y)) continue;
+      const dd = (x - xf) * (x - xf) + (y - yf) * (y - yf);
+      if (dd < bd) { bd = dd; best = { x, y }; }
+    }
+  }
+  return best;
+}
+
+function fitView() {
+  if (!S.doc || !S.G) return;
+  const G = S.G;
+  const W = stage.clientWidth || 800, H = stage.clientHeight || 600;
+  const uw = (G.umax - G.umin + 2), vh = (G.vmax - G.vmin + 2);
+  const d = Math.max(1.5, Math.min(W / uw, H / vh) * 0.96);
+  S.fitD = d; S.d = d;
+  S.ox = W / 2 - ((G.umin + G.umax) / 2) * d;
+  S.oy = H / 2 - ((G.vmin + G.vmax) / 2) * d;
+}
+
+function minD() { return Math.max(1.5, S.fitD * 0.45); }
+function maxD() { return Math.max(S.fitD * 2.4, 38); }
+
+function zoomAt(px, py, factor) {
+  const d0 = S.d;
+  const d1 = clamp(d0 * factor, minD(), maxD());
+  if (d1 === d0) return;
+  const k = d1 / d0;
+  S.ox = px - (px - S.ox) * k;
+  S.oy = py - (py - S.oy) * k;
+  S.d = d1;
+  requestRender();
+}
+
+function canvasPos(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+/* ================================================================ render */
+
+let renderQueued = false;
+function requestRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; render(); });
+}
+
+function tileClone(t) {
+  return {
+    terrain: t.terrain, subtype: t.subtype, road: t.road, rock: t.rock, rockTransition: t.rockTransition,
+    visibility: t.visibility, transitions: t.transitions.map((x) => x.slice()), roadTransitions: t.roadTransitions.map((x) => x.slice()),
+  };
+}
+function sameTerrain(a, b) {
+  return a.terrain === b.terrain && a.subtype === b.subtype && a.road === b.road;
+}
+
+function drawRoadDot(cx, cy, d, road) {
+  ctx.fillStyle = ['', 'rgba(222,214,196,0.85)', 'rgba(150,104,56,0.95)', 'rgba(190,190,200,0.95)'][road] || 'rgba(200,200,200,0.8)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.max(1.2, d * 0.2), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawObject(o, cx, cy, d) {
+  const icon = o.isArmy ? '🦸' : (TYPE_ICON[o.kind && o.kind[0] && o.kind[0][1]] || '⬜');
+  const s = clamp(d * 1.45, 11, 34);
+  const r = Math.min(6, s * 0.24);
+  const x = cx - s / 2, y = cy - s / 2;
+  const rr = (x0, y0, w, h, rad) => {
+    ctx.beginPath();
+    ctx.moveTo(x0 + rad, y0);
+    ctx.lineTo(x0 + w - rad, y0); ctx.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + rad);
+    ctx.lineTo(x0 + w, y0 + h - rad); ctx.quadraticCurveTo(x0 + w, y0 + h, x0 + w - rad, y0 + h);
+    ctx.lineTo(x0 + rad, y0 + h); ctx.quadraticCurveTo(x0, y0 + h, x0, y0 + h - rad);
+    ctx.lineTo(x0, y0 + rad); ctx.quadraticCurveTo(x0, y0, x0 + rad, y0);
+    ctx.closePath();
+  };
+  rr(x, y, s, s, r);
+  ctx.fillStyle = 'rgba(18,17,24,0.86)';
+  ctx.fill();
+  if (o.ownerAt != null) {
+    ctx.strokeStyle = ownerCss(o.owner);
+    ctx.lineWidth = Math.max(1.6, s * 0.12);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = 'rgba(150,146,170,0.75)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  ctx.font = `${Math.round(s * 0.66)}px "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  try { ctx.fillText(icon, cx, cy + s * 0.04); } catch (e) { /* ignore */ }
+}
+
+function render() {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  const cw = Math.max(1, Math.round(W * dpr)), ch = Math.max(1, Math.round(H * dpr));
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0f0e14';
+  ctx.fillRect(0, 0, W, H);
+  if (!S.doc || !S.G) return;
+  const doc = S.doc, G = S.G, d = S.d, ox = S.ox, oy = S.oy, lv = S.level;
+  const base = lv * G.per;
+  const vx0 = -d * 1.5, vx1 = W + d * 1.5, vy0 = -d * 1.5, vy1 = H + d * 1.5;
+  // tiles
+  for (let x = 0; x < G.N; x++) {
+    const f = G.first[x], e = G.end[x];
+    if (e <= f) continue;
+    const off = base + G.off[x];
+    for (let y = f; y < e; y++) {
+      const cx = ox + (y - x) * d, cy = oy + (y + x) * d;
+      if (cx < vx0 || cx > vx1 || cy < vy0 || cy > vy1) continue;
+      const t = doc.tiles[off + (y - f)];
+      if (!t) continue;
+      ctx.fillStyle = TERRAIN_CSS[t.terrain] || '#555';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - d); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - d, cy);
+      ctx.closePath();
+      ctx.fill();
+      if (d >= 7) { ctx.strokeStyle = 'rgba(0,0,0,0.17)'; ctx.lineWidth = 1; ctx.stroke(); }
+      if (t.subtype) {
+        ctx.fillStyle = 'rgba(0,0,0,0.10)';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - d * 0.55); ctx.lineTo(cx + d * 0.55, cy); ctx.lineTo(cx, cy + d * 0.55); ctx.lineTo(cx - d * 0.55, cy);
+        ctx.closePath(); ctx.fill();
+      }
+      if (t.road) drawRoadDot(cx, cy, d, t.road);
+    }
+  }
+  // objects of current level
+  const objs = doc.objects;
+  for (let i = 0; i < objs.length; i++) {
+    const o = objs[i];
+    if (o.level !== lv) continue;
+    if (!cellOf(o.x, o.y)) continue;
+    const cx = ox + (o.y - o.x) * d, cy = oy + (o.y + o.x) * d;
+    if (cx < vx0 - 24 || cx > vx1 + 24 || cy < vy0 - 24 || cy > vy1 + 24) continue;
+    drawObject(o, cx, cy, d);
+  }
+  // selection
+  if (S.sel && S.sel.level === lv && cellOf(S.sel.x, S.sel.y)) {
+    const o = S.sel;
+    const cx = ox + (o.y - o.x) * d, cy = oy + (o.y + o.x) * d;
+    ctx.strokeStyle = '#f3cd77';
+    ctx.lineWidth = Math.max(2, d * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - d); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - d, cy);
+    ctx.closePath();
+    ctx.stroke();
+  }
+  // move hint: target under last pointer? (not tracked here)
+}
+
+/* ================================================================ undo */
+
+function snapObjects() {
+  return S.doc.objects.map((o) => ({
+    x: o.x, y: o.y, level: o.level, isArmy: o.isArmy, model: o.model, modelRaw: o.modelRaw,
+    kind: o.kind, owner: o.owner, ownerAt: o.ownerAt, raw: o.raw.slice(),
+  }));
+}
+
+function syncUndoUI() {
+  $('btn-undo').disabled = !S.undo.length;
+  $('btn-redo').disabled = !S.redo.length;
+}
+
+function pushObjUndo(before) {
+  S.undo.push({ type: 'obj', snap: before });
+  if (S.undo.length > 60) S.undo.shift();
+  S.redo.length = 0;
+  syncUndoUI();
+}
+
+function pushTileUndo(cells) {
+  if (!cells.length) return;
+  S.undo.push({ type: 'tiles', cells });
+  if (S.undo.length > 60) S.undo.shift();
+  S.redo.length = 0;
+  syncUndoUI();
+}
+
+function undo() {
+  if (!S.doc || !S.undo.length) return;
+  const e = S.undo.pop();
+  if (e.type === 'obj') {
+    const cur = snapObjects();
+    S.doc.objects = e.snap;
+    e.snap = cur;
+    S.redo.push(e);
+    S.sel = null; S.moving = false;
+  } else {
+    for (const c of e.cells) S.doc.tiles[c.i] = tileClone(c.b);
+    S.redo.push(e);
+  }
+  markDirty(); updateSelPanel(); syncUndoUI(); updateEraseCount(); requestRender();
+}
+
+function redo() {
+  if (!S.doc || !S.redo.length) return;
+  const e = S.redo.pop();
+  if (e.type === 'obj') {
+    const cur = snapObjects();
+    S.doc.objects = e.snap;
+    e.snap = cur;
+    S.undo.push(e);
+    S.sel = null; S.moving = false;
+  } else {
+    for (const c of e.cells) S.doc.tiles[c.i] = tileClone(c.a);
+    S.undo.push(e);
+  }
+  markDirty(); updateSelPanel(); syncUndoUI(); updateEraseCount(); requestRender();
+}
+
+/* ================================================================ editing ops */
+
+function markDirty() { S.dirty = true; updateTitle(); }
+
+function notify(msg, err) { toast(msg, err); }
+
+function placeAt(cell) {
+  const item = S.place;
+  if (!item) { toast('先在左侧选一个要放置的对象'); return; }
+  const before = snapObjects();
+  const o = makeObject(item.template, cell.x, cell.y, S.level);
+  if (o.ownerAt != null) {
+    let c;
+    if (S.placeOwner === 'auto') {
+      const t = o.isArmy ? 'hero' : (o.kind && o.kind[0] ? String(o.kind[0][1]) : '');
+      c = (t === 'hero' || t === 'town' || t === 'random_town') ? 0 : 6;
+    } else c = S.placeOwner;
+    setOwner(o, c);
+    o.owner = c;
+  }
+  S.doc.objects.push(o);
+  pushObjUndo(before);
+  markDirty(); updateEraseCount(); requestRender();
+}
+
+function deleteSelected() {
+  if (!S.sel || !S.doc) return;
+  const idx = S.doc.objects.indexOf(S.sel);
+  if (idx < 0) { S.sel = null; updateSelPanel(); return; }
+  const before = snapObjects();
+  S.doc.objects.splice(idx, 1);
+  pushObjUndo(before);
+  S.sel = null; S.moving = false;
+  markDirty(); updateSelPanel(); updateEraseCount(); requestRender();
+  toast('已删除');
+}
+
+function changeOwner(color) {
+  if (!S.sel || S.sel.ownerAt == null) return;
+  if (S.sel.owner === color) return;
+  const before = snapObjects();
+  setOwner(S.sel, color);
+  S.sel.owner = color;
+  pushObjUndo(before);
+  markDirty(); updateSelPanel(); requestRender();
+}
+
+function moveSelected(cell) {
+  if (!S.sel) { S.moving = false; return; }
+  if (!cell) { toast('目标在地图之外', true); return; }
+  if (cell.x === S.sel.x && cell.y === S.sel.y) { S.moving = false; updateSelPanel(); requestRender(); return; }
+  const before = snapObjects();
+  S.sel.x = cell.x; S.sel.y = cell.y;
+  pushObjUndo(before);
+  S.moving = false;
+  markDirty(); updateSelPanel(); requestRender();
+  toast('已移动');
+}
+
+function selectObj(o) {
+  S.sel = o || null; S.moving = false;
+  updateSelPanel(); requestRender();
+}
+
+function applyTerrainBrush(t) {
+  const b = S.terrain;
+  t.terrain = b.terrain; t.subtype = b.subtype; t.road = b.road;
+  t.transitions = []; t.roadTransitions = [];
+}
+
+function strokeCell(cell) {
+  const st = S.stroke;
+  if (!st || st.kind === 'erase') return;
+  const G = S.G, r = Math.floor(S.brush / 2);
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dy = -r; dy <= r; dy++) {
+      const x = cell.x + dx, y = cell.y + dy;
+      const i = tileAt(x, y, S.level);
+      if (i < 0) continue;
+      const t = S.doc.tiles[i];
+      if (!t) continue;
+      const before = tileClone(t);
+      applyTerrainBrush(t);
+      if (sameTerrain(before, t)) continue;
+      let rec = st.cells.get(i);
+      if (!rec) { rec = { i, b: before, a: null }; st.cells.set(i, rec); }
+      rec.a = tileClone(t);
+    }
+  }
+}
+
+function strokeErase(cell) {
+  const st = S.stroke;
+  if (!st || st.kind !== 'erase') return;
+  const objs = S.doc.objects;
+  for (let i = objs.length - 1; i >= 0; i--) {
+    const o = objs[i];
+    if (o.level === S.level && o.x === cell.x && o.y === cell.y) {
+      objs.splice(i, 1);
+      st.changed = true;
+      if (S.sel === o) S.sel = null;
+      break;
+    }
+  }
+}
+
+function strokeAt(cell, first) {
+  const st = S.stroke;
+  if (!st) return;
+  if (st.kind === 'erase') { strokeErase(cell); return; }
+  if (first) { strokeCell(cell); return; }
+  // walk from the previous cell so fast drags don't leave holes
+  const last = st.lastCell;
+  if (last && (last.x !== cell.x || last.y !== cell.y)) {
+    const dx = cell.x - last.x, dy = cell.y - last.y;
+    const steps = Math.max(Math.abs(dx), Math.abs(dy));
+    for (let k = 1; k <= steps; k++) {
+      strokeCell({ x: Math.round(last.x + dx * k / steps), y: Math.round(last.y + dy * k / steps) });
+    }
+  } else {
+    strokeCell(cell);
+  }
+}
+
+function beginStroke(pos) {
+  const kind = S.mode === 'erase' ? 'erase' : 'terrain';
+  S.stroke = { kind, cells: new Map(), changed: false, lastCell: null, before: kind === 'erase' ? snapObjects() : null };
+  const cell = pickCell(pos.x, pos.y);
+  if (cell) { strokeAt(cell, true); S.stroke.lastCell = cell; }
+}
+
+function paintMove(pos) {
+  if (!S.stroke) return;
+  const cell = pickCell(pos.x, pos.y);
+  if (!cell) return;
+  const last = S.stroke.lastCell;
+  if (last && last.x === cell.x && last.y === cell.y) return;
+  strokeAt(cell, false);
+  S.stroke.lastCell = cell;
+  requestRender();
+}
+
+function endStroke() {
+  const st = S.stroke;
+  S.stroke = null;
+  if (!st || !S.doc) return;
+  if (st.kind === 'erase') {
+    if (st.changed) {
+      pushObjUndo(st.before);
+      markDirty(); updateEraseCount(); updateSelPanel();
+      if (S.sel && S.doc.objects.indexOf(S.sel) < 0) S.sel = null;
+    }
+  } else {
+    const cells = [...st.cells.values()];
+    if (cells.length) { pushTileUndo(cells); markDirty(); }
+  }
+  requestRender();
+}
+
+/* ================================================================ canvas input */
+
+function onDown(e) {
+  if (!S.doc) return;
+  if (e.button != null && e.button !== 0 && e.pointerType === 'mouse') return;
+  e.preventDefault();
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  const pos = canvasPos(e);
+  ptrs.set(e.pointerId, pos);
+  if (ptrs.size === 1) {
+    drag = { startX: pos.x, startY: pos.y, ox: S.ox, oy: S.oy, moved: false, mode: null };
+    if (S.mode === 'terrain' || S.mode === 'erase') {
+      drag.mode = 'paint';
+      beginStroke(pos);
+    }
+  } else if (ptrs.size === 2) {
+    if (S.stroke) endStroke();
+    drag = null;
+    const [a, b] = [...ptrs.values()];
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    pinch = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mx, my, d: S.d, ox: S.ox, oy: S.oy };
+  }
+}
+
+function onMove(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  const pos = canvasPos(e);
+  ptrs.set(e.pointerId, pos);
+  if (pinch && ptrs.size >= 2) {
+    const [a, b] = [...ptrs.values()];
+    const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const nd = clamp(pinch.d * dist / pinch.d0, minD(), maxD());
+    const u = (pinch.mx - pinch.ox) / pinch.d, v = (pinch.my - pinch.oy) / pinch.d;
+    S.d = nd; S.ox = mx - u * nd; S.oy = my - v * nd;
+    requestRender();
+    return;
+  }
+  updateHudPos(pos);
+  if (!drag) return;
+  const dx = pos.x - drag.startX, dy = pos.y - drag.startY;
+  if (!drag.moved && Math.hypot(dx, dy) > 9) drag.moved = true;
+  if (drag.mode === 'paint') { paintMove(pos); return; }
+  if (!drag.moved) return;
+  drag.mode = 'pan';
+  S.ox = drag.ox + dx; S.oy = drag.oy + dy;
+  requestRender();
+}
+
+function endPointer(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  const pos = canvasPos(e);
+  ptrs.delete(e.pointerId);
+  if (pinch) {
+    if (ptrs.size < 2) { pinch = null; drag = null; }
+    return;
+  }
+  if (!drag) return;
+  const d0 = drag;
+  drag = null;
+  if (d0.mode === 'paint') { endStroke(); return; }
+  if (!d0.moved) handleTap(pos);
+}
+
+function onUp(e) { endPointer(e); }
+function onCancel(e) {
+  if (pinch) { pinch = null; }
+  if (S.stroke) endStroke();
+  drag = null;
+  ptrs.delete(e.pointerId);
+}
+
+function updateHudPos(pos) {
+  const el = $('hud-pos');
+  if (!el) return;
+  if (!S.doc) { el.textContent = '—'; return; }
+  const cell = pickCell(pos.x, pos.y);
+  el.textContent = cell ? `x ${cell.x}, y ${cell.y}` : '—';
+}
+
+function handleTap(pos) {
+  if (!S.doc) return;
+  const cell = pickCell(pos.x, pos.y);
+  if (S.mode === 'object') {
+    if (!S.place) { toast('先在左侧选一个要放置的对象'); return; }
+    if (!cell) { toast('这里在地图之外', true); return; }
+    placeAt(cell);
+    return;
+  }
+  if (S.mode !== 'select') return;
+  if (S.moving && S.sel) { moveSelected(cell); return; }
+  if (!cell) { selectObj(null); return; }
+  const hits = S.doc.objects.filter((o) => o.level === S.level && o.x === cell.x && o.y === cell.y);
+  if (!hits.length) { selectObj(null); return; }
+  let idx = hits.indexOf(S.sel);
+  let next;
+  if (idx < 0) next = hits[hits.length - 1];
+  else next = hits[(idx + 1) % hits.length];
+  selectObj(next);
+}
+
+function onWheel(e) {
+  if (!S.doc) return;
+  e.preventDefault();
+  const pos = canvasPos(e);
+  zoomAt(pos.x, pos.y, e.deltaY < 0 ? 1.15 : 1 / 1.15);
+}
+
+/* ================================================================ toast / dialogs */
+
+let toastTimer = 0;
+function toast(msg, err) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ''; }, err ? 3200 : 2000);
+}
+
+function showDialog(html) {
+  $('dialog').innerHTML = html;
+  $('overlay').classList.remove('hidden');
+}
+function closeDialog() {
+  $('overlay').classList.add('hidden');
+  $('dialog').innerHTML = '';
+}
+
+function confirmDialog(title, text, okLabel, onOk, danger) {
+  showDialog(`
+    <div class="dlg-head"><h3>${esc(title)}</h3><button class="dlg-x" data-close>✕</button></div>
+    <div class="dlg-body"><div class="form-note">${esc(text)}</div></div>
+    <div class="dlg-foot"><button class="btn" data-close>取消</button><button class="btn ${danger ? 'danger' : 'gold'}" id="cf-ok">${esc(okLabel)}</button></div>`);
+  $('cf-ok').onclick = () => { closeDialog(); onOk(); };
+}
+
+/* ================================================================ bridge */
+
+let bridgeSeq = 0;
+const bridgePending = new Map();
+const HAS_BRIDGE = !!(window.H4E && typeof window.H4E.post === 'function');
+
+// Android's back button/gesture (EditorActivity.onBackPressed) asks the page first: the same way
+// out as the toolbar's 返回游戏 button, with its unsaved-changes question.
+window.__h4eBack = function () {
+  const b = $('btn-exit');
+  if (b) b.click();
+};
+
+window.__h4eResolve = function (id, ok, payload) {
+  const p = bridgePending.get(id);
+  if (!p) return;
+  bridgePending.delete(id);
+  if (ok) p.resolve(payload || {});
+  else p.reject(new Error(payload && payload.error ? payload.error : '操作失败'));
+};
+
+function bridgeCall(method, args) {
+  if (!HAS_BRIDGE) return Promise.reject(new Error('当前不在游戏内，无法访问地图文件'));
+  return new Promise((resolve, reject) => {
+    const id = ++bridgeSeq;
+    bridgePending.set(id, { resolve, reject });
+    try {
+      window.H4E.post(id, method, JSON.stringify(args || {}));
+    } catch (e) {
+      bridgePending.delete(id);
+      reject(e);
+    }
+  });
+}
+
+function bytesToB64(bytes) {
+  let s = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(s);
+}
+function b64ToBytes(b64) {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+function packError(e) {
+  const m = String(e && e.message ? e.message : e);
+  if (/campaign/i.test(m)) return '这是战役文件，编辑器暂时只支持剧本(.h4c)地图';
+  return m;
+}
+
+/* ================================================================ title / panels */
+
+function updateTitle() {
+  const el = $('doc-title');
+  if (!S.doc) { el.textContent = '未打开地图'; return; }
+  const r = S.doc.rules;
+  const nm = r.name.text || '未命名';
+  el.innerHTML = `<b>${esc(nm)}</b> · ${SIZE_LABEL[r.size] || r.size} · ${r.levels} 层` + (S.dirty ? ' <span class="dirty">● 未保存</span>' : '');
+}
+
+function updateEmpty() {
+  $('empty-hint').classList.toggle('hidden', !!S.doc);
+}
+
+function updateEraseCount() {
+  const n = S.doc ? S.doc.objects.filter((o) => o.level === S.level).length : 0;
+  $('erase-count').textContent = '当前层对象：' + n;
+}
+
+function updateLevelBar() {
+  const bar = $('level-bar');
+  if (!S.doc || S.doc.rules.levels <= 1) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  bar.classList.remove('hidden');
+  bar.innerHTML = [0, 1].slice(0, S.doc.rules.levels).map((lv) =>
+    `<button class="btn small ${S.level === lv ? 'active' : ''}" data-level="${lv}">${lv === 0 ? '地面' : '地下'}</button>`).join('');
+}
+
+/* ---------- selection panel ---------- */
+
+function hexPreview(raw, max) {
+  if (!raw || !raw.length) return '(空)';
+  let s = '';
+  const n = Math.min(raw.length, max || 72);
+  for (let i = 0; i < n; i++) s += (raw[i] < 16 ? '0' : '') + raw[i].toString(16) + ((i & 1) ? ' ' : '');
+  if (raw.length > n) s += '… (' + raw.length + ' 字节)';
+  return s.trim();
+}
+
+function ownerChipsHtml(current, attr) {
+  const list = [6, 0, 1, 2, 3, 4, 5].map((v) => COLORS[v]);
+  return list.map((c) => `<button class="owner-chip${current === c.v ? ' active' : ''}" ${attr}="${c.v}"><span class="dot" style="background:${c.css}"></span>${c.name}</button>`).join('');
+}
+
+function updateSelPanel() {
+  const box = $('sel-box');
+  if (!S.doc) {
+    box.className = 'sel-box empty';
+    box.innerHTML = '未打开地图';
+    return;
+  }
+  const o = S.sel;
+  if (!o || S.doc.objects.indexOf(o) < 0) {
+    S.sel = null;
+    box.className = 'sel-box empty';
+    box.innerHTML = '未选中对象。<br><span class="dim">轻点地图上的对象查看 / 修改；单指拖动平移，双指缩放。</span>';
+    return;
+  }
+  const typeName = o.isArmy ? 'hero' : (o.kind && o.kind[0] ? o.kind[0][1] : '');
+  const label = o.isArmy ? '英雄部队' : TYPE_LABEL[typeName] || typeName || '对象';
+  const title = o.isArmy ? '英雄（部队）' : shortModel(o.model);
+  const icon = o.isArmy ? '🦸' : (TYPE_ICON[typeName] || '⬜');
+  const hits = S.doc.objects.filter((q) => q.level === o.level && q.x === o.x && q.y === o.y);
+  box.className = 'sel-box';
+  let html = `<div class="sel-head"><div class="sel-icon">${icon}</div><div><div class="sel-name">${esc(title)}</div>
+    <div class="sel-sub">${esc(label)} · 位置 x=${o.x}, y=${o.y}${o.level ? ' · 地下' : ''}</div></div></div>`;
+  if (!o.isArmy) html += `<div class="sel-sub">${esc(o.model)}</div>`;
+  if (o.ownerAt != null) {
+    html += `<div class="row"><span class="lab">归属</span>${ownerChipsHtml(o.owner, 'data-owner')}</div>`;
+  } else {
+    html += `<div class="obj-over">此对象没有归属字段</div>`;
+  }
+  html += `<div class="row">
+      <button class="btn small ${S.moving ? 'gold active' : ''}" id="sel-move">${S.moving ? '点地图格子放置…' : '移动'}</button>
+      <button class="btn small danger" id="sel-del">删除</button>
+      ${hits.length > 1 ? `<button class="btn small" id="sel-next">同格 ${hits.length} 个 · 切换</button>` : ''}
+    </div>`;
+  html += `<div class="obj-over">内容 ${o.raw ? o.raw.length : 0} 字节</div><div class="hexview">${esc(hexPreview(o.raw, 96))}</div>`;
+  box.innerHTML = html;
+}
+
+/* ---------- terrain panel ---------- */
+
+function buildTerrainUI() {
+  const tg = $('terrain-grid');
+  tg.innerHTML = TC.TERRAIN_NAMES.map((name, i) =>
+    `<button class="tbtn" data-t="terrain" data-idx="${i}"><span class="sw" style="background:${TERRAIN_CSS[i]}"></span><span>${esc(TC.TERRAIN_LABELS[i] || name)}</span></button>`).join('');
+  const rg = $('road-grid');
+  rg.innerHTML = TC.ROAD_NAMES.map((name, i) =>
+    `<button class="tbtn" data-t="road" data-idx="${i}"><span>${esc(TC.ROAD_LABELS[i] || name)}</span></button>`).join('');
+  const bg = $('brush-grid');
+  bg.innerHTML = [1, 3, 5].map((n) => `<button class="btn small" data-brush="${n}">${n === 1 ? '单格' : n + '×' + n}</button>`).join('');
+  syncTerrainUI();
+}
+
+function syncTerrainUI() {
+  document.querySelectorAll('#terrain-grid .tbtn').forEach((b) => b.classList.toggle('active', +b.dataset.idx === S.terrain.terrain));
+  document.querySelectorAll('#road-grid .tbtn').forEach((b) => b.classList.toggle('active', +b.dataset.idx === S.terrain.road));
+  document.querySelectorAll('#brush-grid .btn').forEach((b) => b.classList.toggle('gold', +b.dataset.brush === S.brush));
+}
+
+/* ================================================================ palette UI */
+
+function paletteItems() {
+  const q = S.pal.q.trim().toLowerCase();
+  const cat = S.pal.cat;
+  let items = ALL_ITEMS.filter((it) => {
+    if (cat !== 'all' && it.cat !== cat) return false;
+    if (!q) return true;
+    return (it.name + ' ' + it.sub + ' ' + it.type + ' ' + (TYPE_LABEL[it.type] || '')).toLowerCase().includes(q);
+  });
+  if (cat === 'all') {
+    items = items.slice().sort((a, b) => {
+      const ra = CAT_RANK[a.cat] || 0, rb = CAT_RANK[b.cat] || 0;
+      if (ra !== rb) return ra - rb;
+      if (a.cat === 'hero') return a.rank - b.rank;
+      return String(a.name).localeCompare(String(b.name));
+    });
+  } else if (cat === 'hero') {
+    items = items.slice().sort((a, b) => a.rank - b.rank);
+  } else {
+    items = items.slice().sort((a, b) => String(a.type).localeCompare(String(b.type)) || (b.count || 0) - (a.count || 0) || String(a.name).localeCompare(String(b.name)));
+  }
+  return items;
+}
+
+function renderPalette() {
+  const chips = $('obj-cats');
+  chips.innerHTML = CATS.filter((c) => c.id !== 'other' || ALL_ITEMS.some((it) => it.cat === 'other')).map((c) =>
+    `<button class="chip${S.pal.cat === c.id ? ' active' : ''}" data-cat="${c.id}">${esc(c.name)}</button>`).join('');
+  const items = paletteItems();
+  const list = $('obj-list');
+  const show = items.slice(0, 80);
+  let html = show.map((it) => {
+    const active = S.place === it ? ' active' : '';
+    return `<div class="obj-item${active}" data-key="${esc(it.key)}"><span class="oi">${it.icon}</span><div class="ot"><div class="on">${esc(it.name)}</div><div class="om">${esc(it.sub)}</div></div><span class="oc">${it.count != null ? it.count : ''}</span></div>`;
+  }).join('');
+  if (items.length > 80) html += `<div class="obj-more">还有 ${items.length - 80} 项，请用搜索或分类缩小范围</div>`;
+  if (!items.length) html += `<div class="obj-more">没有匹配的对象</div>`;
+  list.innerHTML = html;
+}
+
+function renderPicked() {
+  const el = $('picked-box');
+  if (!S.place) {
+    el.className = 'picked empty';
+    el.textContent = '先在下面选一个对象';
+    return;
+  }
+  const p = S.place;
+  el.className = 'picked';
+  el.innerHTML = `<span class="pi">${p.icon}</span><div style="min-width:0"><div class="pn">${esc(p.name)}</div><div class="pw">${esc(p.sub)}</div></div>`;
+}
+
+function renderPlaceOwners() {
+  const el = $('place-owner');
+  const opts = [{ v: 'auto', name: '自动' }].concat(COLORS.map((c) => ({ v: c.v, name: c.name, css: c.css })));
+  el.innerHTML = opts.map((o) => {
+    const dot = o.css ? `<span class="dot" style="background:${o.css}"></span>` : '';
+    return `<button class="owner-chip${S.placeOwner === o.v ? ' active' : ''}" data-powner="${o.v}">${dot}${o.name}</button>`;
+  }).join('');
+}
+
+/* ================================================================ doc handling */
+
+function setDoc(doc, opts) {
+  opts = opts || {};
+  S.doc = doc; S.G = mapGeom(doc);
+  S.path = opts.path || null; S.saveName = opts.saveName || ''; S.builtin = !!opts.builtin;
+  S.dirty = !!opts.dirty;
+  S.sel = null; S.moving = false; S.level = 0; S.undo = []; S.redo = [];
+  S.stroke = null; ptrs.clear(); drag = null; pinch = null;
+  fitView();
+  updateTitle(); updateEmpty(); updateSelPanel(); updateEraseCount(); updateLevelBar(); syncUndoUI();
+  requestRender();
+}
+
+function closeDoc() {
+  S.doc = null; S.G = null; S.sel = null; S.undo = []; S.redo = [];
+  updateTitle(); updateEmpty(); updateSelPanel(); updateEraseCount(); updateLevelBar(); syncUndoUI();
+  requestRender();
+}
+
+function stripExt(name) {
+  return String(name || '').replace(/\.h4c$/i, '');
+}
+
+async function loadBytes(bytes, path, name, builtin) {
+  const doc = await loadH4c(bytes);
+  doc.isNew = false;
+  const g = mapGeom(doc);
+  if (!g.per) throw new Error('地图内容为空');
+  setDoc(doc, { path, saveName: builtin ? '' : stripExt(name || path || ''), builtin: !!builtin, dirty: false });
+  toast('已打开：' + (doc.rules.name.text || name || '地图'));
+}
+
+/* ================================================================ dialogs: open */
+
+function pickLocalFile() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.h4c,application/octet-stream';
+  inp.style.display = 'none';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    document.body.removeChild(inp);
+    if (!f) return;
+    try {
+      const buf = await f.arrayBuffer();
+      await loadBytes(new Uint8Array(buf), null, f.name, false);
+    } catch (e) {
+      toast('无法打开：' + packError(e), true);
+    }
+  };
+  document.body.appendChild(inp);
+  inp.click();
+}
+
+async function refreshMaps(force) {
+  if (S.mapsLoaded && !force) return S.maps;
+  if (!HAS_BRIDGE) { S.maps = []; S.mapsLoaded = true; return S.maps; }
+  const r = await bridgeCall('listMaps');
+  S.maps = (r && Array.isArray(r.maps)) ? r.maps : [];
+  S.mapsLoaded = true;
+  return S.maps;
+}
+
+async function openMapByPath(entry) {
+  try {
+    const r = await bridgeCall('readFile', { path: entry.path });
+    if (!r || typeof r.bytes !== 'string') throw new Error(r && r.error || '读取失败');
+    const bytes = b64ToBytes(r.bytes);
+    await loadBytes(bytes, entry.builtin ? null : entry.path, entry.name, !!entry.builtin);
+    closeDialog();
+  } catch (e) {
+    toast('无法打开：' + packError(e), true);
+  }
+}
+
+async function openMapDialog() {
+  if (!HAS_BRIDGE) { pickLocalFile(); return; }
+  showDialog(`
+    <div class="dlg-head"><h3>打开地图</h3><button class="dlg-x" data-close>✕</button></div>
+    <div class="dlg-body">
+      <div class="tabs"><button class="btn small active" data-mtab="user">我的地图</button><button class="btn small" data-mtab="builtin">游戏自带</button></div>
+      <div class="search-row"><input id="map-search" type="search" placeholder="搜索地图名…" autocomplete="off"><button id="map-refresh" class="mini" title="刷新">↻</button></div>
+      <div id="map-list" class="map-list"><div class="map-empty">读取中…</div></div>
+    </div>
+    <div class="dlg-foot"><button class="btn" data-close>取消</button></div>`);
+  let tab = 'user', q = '';
+  const draw = () => {
+    const list = $('map-list');
+    if (!list) return;
+    const items = S.maps.filter((m) => !!m.builtin === (tab === 'builtin'))
+      .filter((m) => !q || String(m.name || '').toLowerCase().includes(q))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    if (!items.length) {
+      list.innerHTML = `<div class="map-empty">${tab === 'user' ? '还没有自己保存的地图。新建一张地图并保存后会出现在这里。' : (q ? '没有匹配的地图' : '没有自带地图')}</div>`;
+      return;
+    }
+    list.innerHTML = items.map((m) => {
+      const kb = m.size ? Math.max(1, Math.round(m.size / 1024)) + ' KB' : '';
+      return `<button class="map-item" data-path="${esc(m.path)}" data-builtin="${m.builtin ? 1 : 0}" data-name="${esc(m.name)}">
+        <div class="mt"><div class="mn">${esc(stripExt(m.name))}</div><div class="ms">${m.sub || ''} ${kb}</div></div>
+        <span class="tag ${m.builtin ? '' : 'mine'}">${m.builtin ? '自带' : '我的'}</span></button>`;
+    }).join('');
+    list.querySelectorAll('.map-item').forEach((el) => {
+      el.addEventListener('click', () => openMapByPath({ path: el.dataset.path, builtin: el.dataset.builtin === '1', name: el.dataset.name }));
+    });
+  };
+  document.querySelectorAll('#dialog [data-mtab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      tab = b.dataset.mtab;
+      document.querySelectorAll('#dialog [data-mtab]').forEach((x) => x.classList.toggle('active', x === b));
+      draw();
+    });
+  });
+  const search = $('map-search');
+  search.addEventListener('input', () => { q = search.value.trim().toLowerCase(); draw(); });
+  $('map-refresh').addEventListener('click', async () => {
+    $('map-list').innerHTML = '<div class="map-empty">读取中…</div>';
+    try { await refreshMaps(true); } catch (e) { $('map-list').innerHTML = `<div class="map-empty">读取失败：${esc(e.message)}</div>`; return; }
+    draw();
+  });
+  try {
+    await refreshMaps(false);
+  } catch (e) {
+    $('map-list').innerHTML = `<div class="map-empty">读取失败：${esc(e.message)}</div>`;
+    return;
+  }
+  draw();
+}
+
+/* ================================================================ dialogs: new */
+
+function newMapDialog() {
+  const sel = { size: 152, levels: 1, players: 2 };
+  const seg = (id, opts, cur) => opts.map((o) =>
+    `<button class="btn small ${o.v === cur ? 'gold active' : ''}" data-${id}="${o.v}">${esc(o.label)}</button>`).join('');
+  showDialog(`
+    <div class="dlg-head"><h3>新建剧本地图</h3><button class="dlg-x" data-close>✕</button></div>
+    <div class="dlg-body">
+      <div class="field"><label>地图名称</label><input id="nv-name" type="text" value="新剧本地图" maxlength="60" autocomplete="off"></div>
+      <div class="field"><label>地图尺寸</label><div class="seg" id="nv-size">${seg('size', [{ v: 76, label: '小型 76' }, { v: 152, label: '中型 152' }, { v: 228, label: '大型 228' }, { v: 304, label: '巨型 304' }], sel.size)}</div></div>
+      <div class="field"><label>层数</label><div class="seg" id="nv-levels">${seg('levels', [{ v: 1, label: '仅地面' }, { v: 2, label: '地面 + 地下' }], sel.levels)}</div></div>
+      <div class="field"><label>玩家数</label><div class="seg" id="nv-players">${seg('players', [{ v: 2, label: '2 人' }, { v: 3, label: '3 人' }, { v: 4, label: '4 人' }, { v: 5, label: '5 人' }, { v: 6, label: '6 人' }], sel.players)}</div></div>
+      <div class="form-note">默认地形是草地，地面全部可见。创建后可用“地形”“对象”工具自由编辑，保存后进入游戏“新游戏 → 剧本”即可游玩。</div>
+    </div>
+    <div class="dlg-foot"><button class="btn" data-close>取消</button><button class="btn primary" id="nv-ok">创建</button></div>`);
+  const wire = (wrapId, key) => {
+    document.querySelectorAll(`#${wrapId} .btn`).forEach((b) => b.addEventListener('click', () => {
+      sel[key] = +b.dataset[key];
+      document.querySelectorAll(`#${wrapId} .btn`).forEach((x) => x.classList.toggle('gold', x === b));
+    }));
+  };
+  wire('nv-size', 'size'); wire('nv-levels', 'levels'); wire('nv-players', 'players');
+  $('nv-ok').addEventListener('click', () => {
+    const name = ($('nv-name').value || '').trim() || '新剧本地图';
+    try {
+      const doc = newMapDoc({ size: sel.size, levels: sel.levels, players: sel.players, name, description: '', difficulty: 1 });
+      doc._bodyLen = 0;
+      closeDialog();
+      setDoc(doc, { path: null, saveName: '', builtin: false, dirty: true });
+      toast('已创建：' + name);
+    } catch (e) {
+      toast('创建失败：' + e.message, true);
+    }
+  });
+}
+
+/* ================================================================ dialogs: props */
+
+function propsDialog() {
+  if (!S.doc) return;
+  const r = S.doc.rules;
+  showDialog(`
+    <div class="dlg-head"><h3>地图属性</h3><button class="dlg-x" data-close>✕</button></div>
+    <div class="dlg-body">
+      <div class="field"><label>地图名称（显示在游戏里）</label><input id="pv-name" type="text" value="${esc(r.name.text || '')}" maxlength="80" autocomplete="off"></div>
+      <div class="field"><label>简介 / 描述</label><textarea id="pv-desc" rows="4">${esc(r.description ? r.description.text : '')}</textarea></div>
+      <div class="field-row">
+        <div class="field"><label>难度</label><select id="pv-diff">${DIFF_LABEL.map((l, i) => `<option value="${i}"${(r.difficulty === i) ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="field"><label>地图信息</label><div class="form-note" style="padding-top:9px">${SIZE_LABEL[r.size] || r.size}（${r.size}）· ${r.levels} 层 · ${r.players.length} 名玩家 · 版本 ${r.version}</div></div>
+      </div>
+    </div>
+    <div class="dlg-foot"><button class="btn" data-close>取消</button><button class="btn primary" id="pv-ok">确定</button></div>`);
+  $('pv-ok').addEventListener('click', () => {
+    const name = ($('pv-name').value || '').trim() || '新剧本地图';
+    r.name.text = name;
+    r.description.text = $('pv-desc').value || '';
+    r.difficulty = +$('pv-diff').value || 0;
+    markDirty(); closeDialog(); updateTitle();
+    toast('属性已更新');
+  });
+}
+
+/* ================================================================ save */
+
+async function fallbackDownload(name) {
+  const bytes = await saveH4c(S.doc);
+  const blob = new Blob([bytes], { type: 'application/octet-stream' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name + '.h4c';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); document.body.removeChild(a); }, 500);
+  S.saveName = name; S.path = null; S.builtin = false; S.dirty = false; S.mapsLoaded = false;
+  closeDialog(); updateTitle();
+  toast('已下载：' + name + '.h4c');
+}
+
+async function saveMapWithName(name, overwrite) {
+  try {
+    if (!S.doc) return;
+    if (!HAS_BRIDGE) { await fallbackDownload(name); return; }
+    const doc = S.doc;
+    if (doc.rules.name.text !== name && !doc._keepInternalName) { /* keep internal map name unchanged on rename-free save */ }
+    const bytes = await saveH4c(doc);
+    const b64 = bytesToB64(bytes);
+    const r = await bridgeCall('saveMap', { name, bytes: b64, overwrite: !!overwrite });
+    if (r && r.ok) {
+      S.path = r.path || null; S.saveName = name; S.builtin = false; S.dirty = false; S.mapsLoaded = false;
+      closeDialog(); updateTitle();
+      toast('已保存：' + name + '.h4c');
+      return;
+    }
+    if (r && r.exists && !overwrite) {
+      confirmDialog('覆盖已有地图？', `地图目录里已有一张名为 “${name}” 的地图，覆盖后原文件将被替换。`, '覆盖保存', () => { saveMapWithName(name, true); }, true);
+      return;
+    }
+    throw new Error((r && r.error) || '保存失败');
+  } catch (e) {
+    toast('保存失败：' + packError(e), true);
+  }
+}
+
+function saveAsDialog() {
+  if (!S.doc) return;
+  const name0 = S.saveName || stripExt(S.doc.rules.name.text || '') || '新剧本地图';
+  showDialog(`
+    <div class="dlg-head"><h3>保存地图</h3><button class="dlg-x" data-close>✕</button></div>
+    <div class="dlg-body">
+      <div class="field"><label>文件名（保存为 .h4c）</label><input id="sv-name" type="text" value="${esc(name0)}" maxlength="80" autocomplete="off"></div>
+      <div class="form-note">保存到游戏的剧本目录，进入游戏后可在“新游戏 → 剧本”中找到。地图标题（属性里设置）与文件名可以不同。</div>
+    </div>
+    <div class="dlg-foot"><button class="btn" data-close>取消</button><button class="btn primary" id="sv-ok">保存</button></div>`);
+  $('sv-ok').addEventListener('click', async () => {
+    let name = ($('sv-name').value || '').trim().replace(/[\\/:*?"<>|]/g, '_').replace(/\.h4c$/i, '');
+    if (!name) { toast('请输入文件名', true); return; }
+    await saveMapWithName(name, false);
+  });
+}
+
+async function doSave() {
+  if (!S.doc) return;
+  if (!HAS_BRIDGE) { saveAsDialog(); return; }
+  if (S.saveName && !S.builtin) { await saveMapWithName(S.saveName, true); }
+  else saveAsDialog();
+}
+
+/* ================================================================ toolbar / init */
+
+function setMode(mode) {
+  S.mode = mode;
+  S.moving = false;
+  document.querySelectorAll('#modes .mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  for (const m of ['select', 'terrain', 'object', 'erase']) $('panel-' + m).classList.toggle('hidden', m !== mode);
+  if (mode === 'select') updateSelPanel();
+  if (mode === 'erase') updateEraseCount();
+  requestRender();
+}
+
+function applySelOwnerFromBox(color) {
+  // '选择'面板里改归属
+  changeOwner(color);
+}
+
+function bindEvents() {
+  // top bar
+  $('btn-open').addEventListener('click', openMapDialog);
+  $('btn-new').addEventListener('click', newMapDialog);
+  $('btn-props').addEventListener('click', propsDialog);
+  $('btn-save').addEventListener('click', doSave);
+  $('btn-saveas').addEventListener('click', saveAsDialog);
+  $('btn-undo').addEventListener('click', undo);
+  $('btn-redo').addEventListener('click', redo);
+  $('btn-exit').addEventListener('click', () => {
+    const leave = async () => {
+      if (HAS_BRIDGE) { try { await bridgeCall('exit'); } catch (e) { toast('退出失败：' + e.message, true); } }
+      else { closeDialog(); toast('浏览器预览模式'); }
+    };
+    if (S.doc && S.dirty) {
+      confirmDialog('退出编辑器？', '当前地图有未保存的修改，退出后这些修改会丢失。', '仍然退出', leave, true);
+    } else leave();
+  });
+
+  // modes
+  document.querySelectorAll('#modes .mode').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
+  // level bar
+  $('level-bar').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-level]');
+    if (!b || !S.doc) return;
+    S.level = +b.dataset.level;
+    if (S.sel && S.sel.level !== S.level) { S.sel = null; S.moving = false; }
+    updateLevelBar(); updateSelPanel(); updateEraseCount(); requestRender();
+  });
+
+  // selection panel
+  $('sel-box').addEventListener('click', (e) => {
+    const ob = e.target.closest('[data-owner]');
+    if (ob) { applySelOwnerFromBox(+ob.dataset.owner); return; }
+    if (e.target.closest('#sel-move')) {
+      if (!S.sel) return;
+      S.moving = !S.moving;
+      updateSelPanel(); requestRender();
+      toast(S.moving ? '轻点地图上的目标格子来移动对象' : '已取消移动');
+      return;
+    }
+    if (e.target.closest('#sel-del')) { deleteSelected(); return; }
+    if (e.target.closest('#sel-next')) {
+      if (!S.sel) return;
+      const hits = S.doc.objects.filter((o) => o.level === S.sel.level && o.x === S.sel.x && o.y === S.sel.y);
+      if (hits.length < 2) return;
+      const idx = hits.indexOf(S.sel);
+      selectObj(hits[(idx + 1) % hits.length]);
+      return;
+    }
+  });
+
+  // terrain panel
+  $('terrain-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-idx]');
+    if (!b) return;
+    S.terrain.terrain = +b.dataset.idx;
+    S.terrain.subtype = 0;
+    syncTerrainUI();
+  });
+  $('road-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-idx]');
+    if (!b) return;
+    S.terrain.road = +b.dataset.idx;
+    syncTerrainUI();
+  });
+  $('brush-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-brush]');
+    if (!b) return;
+    S.brush = +b.dataset.brush;
+    syncTerrainUI();
+  });
+
+  // palette
+  $('obj-cats').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cat]');
+    if (!b) return;
+    S.pal.cat = b.dataset.cat;
+    renderPalette();
+  });
+  $('obj-list').addEventListener('click', (e) => {
+    const el = e.target.closest('.obj-item');
+    if (!el) return;
+    const it = ITEM_BY_KEY.get(el.dataset.key);
+    if (!it) return;
+    S.place = it;
+    renderPicked(); renderPalette();
+  });
+  const search = $('obj-search');
+  search.addEventListener('input', () => {
+    S.pal.q = search.value || '';
+    if (S.pal.cat !== 'all' && S.pal.cat !== 'hero') { S.pal.cat = 'all'; }
+    renderPalette();
+  });
+  $('obj-clear').addEventListener('click', () => {
+    search.value = ''; S.pal.q = ''; S.pal.cat = 'all'; renderPalette();
+  });
+  $('place-owner').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-powner]');
+    if (!b) return;
+    const v = b.dataset.powner;
+    S.placeOwner = (v === 'auto') ? 'auto' : +v;
+    renderPlaceOwners();
+  });
+
+  // dialog close (delegated)
+  $('overlay').addEventListener('click', (e) => {
+    if (e.target === $('overlay')) { closeDialog(); return; }
+    if (e.target.closest('[data-close]') || e.target.closest('.dlg-x')) closeDialog();
+  });
+
+  // canvas
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onCancel);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // hud
+  $('zoom-in').addEventListener('click', () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1.3));
+  $('zoom-out').addEventListener('click', () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1 / 1.3));
+  $('zoom-fit').addEventListener('click', () => { fitView(); requestRender(); });
+
+  window.addEventListener('resize', () => {
+    if (S.doc) { fitView(); requestRender(); }
+  });
+}
+
+// Dev/test hook: lets the automated UI smoke test inspect state without reaching into the closure.
+window.__h4editor = { S, fitView, requestRender, TOKEN: 'H4EDITOR' };
+
+function init() {
+  buildPalette();
+  buildTerrainUI();
+  renderPlaceOwners();
+  renderPicked();
+  renderPalette();
+  bindEvents();
+  updateTitle(); updateEmpty(); updateSelPanel(); updateEraseCount(); syncUndoUI();
+  requestRender();
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+
+})();

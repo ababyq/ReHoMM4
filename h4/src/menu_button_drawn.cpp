@@ -461,6 +461,7 @@ bool RevealFolder(const std::string& path) {
   return OpenUrl(path);
 #endif
 }
+bool OpenEditor() { return false; }  // (the editor is the Android app's: EditorActivity)
 bool HasSyncChoice() { return false; }
 bool SyncOn() { return false; }
 void SetSync(bool) {}
@@ -1600,6 +1601,9 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
 #if defined(H4_NATIVE_SYNC)
     if (h4::native::SyncOn()) icons.push_back("sync");
 #endif
+#if defined(H4_EDITOR)
+    icons.push_back("editor");
+#endif
     icons.push_back("settings");
     // The tooltip: the icon the pointer has rested on for 0.4 s (not right after a click).
     std::string tip;
@@ -1619,11 +1623,12 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       g_tip = tip;
       std::vector<std::string> glyphs;
       for (const std::string& i : icons)
-        glyphs.push_back(i == "sync" ? "☁" : i == "kofi" ? "☕" : i == "cheats" ? "★" : "⚙");
+        glyphs.push_back(i == "sync" ? "☁" : i == "kofi" ? "☕" : i == "editor" ? "✎" : i == "cheats" ? "★" : "⚙");
       const std::string lang = UiLang();
       const std::string text = tip.empty()       ? ""
                                : tip == "sync"   ? h4::TrIn(lang, "Save sync")
                                : tip == "kofi"   ? h4::TrIn(lang, "Support the author on Ko-fi")
+                               : tip == "editor" ? h4::TrIn(lang, "Map editor")
                                : tip == "cheats" ? h4::TrIn(lang, "Cheats")
                                                  : std::string(h4::TrIn(lang, "Settings")) + " ReHoMM4";
       g_gear = app_ui::IconRow(glyphs, kGearSide, kGearGap, text, under, lang, &g_icons_x);
@@ -1732,6 +1737,9 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       if (icon == "kofi") h4::native::OpenUrl("https://ko-fi.com/hazzard");  // in the browser
 #if defined(H4_NATIVE_SYNC)
       else if (icon == "sync") ShowSyncPanel(false);
+#endif
+#if defined(H4_EDITOR)
+      else if (icon == "editor") h4::native::OpenEditor();
 #endif
       else if (icon == "settings") ShowSettings();
       else if (icon == "cheats") ShowCheats(0);

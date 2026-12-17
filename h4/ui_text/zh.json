@@ -373,5 +373,6 @@
   "Import maps (.h4c files) into the game's maps' folder: New game > Scenario lists them.": "将地图（.h4c 文件）导入游戏的地图文件夹：新游戏 → 剧情 中会列出。",
   "Import map files…": "导入地图文件…",
   "Importing the maps…": "正在导入地图…",
-  "Imported {1} maps.": "已导入 {1} 个地图。" }
+  "Imported {1} maps.": "已导入 {1} 个地图。",
+  "Map editor": "地图编辑器" }
 }

@@ -60,12 +60,18 @@ be no Android version at all.
 - **Settings panel** from the gear at the top right of the title menu: game language,
   interface language, scaling, sidebar, renderer, skip intro, trackpad mode, save sync,
   gamepad, folders;
+- **In-app map editor**: the ✎ pencil at the top right of the title menu opens an HTML
+  Canvas page (`editor/`, shipped in the APK assets, sharing the game's map folders):
+  open the game's own scenarios or ones you saved, paint terrain and roads (underground
+  level too), place, move, edit and erase objects (towns, mines, armies, heroes, treasures,
+  monsters, ... picked by category from the 2360-model catalog, with owners), edit the
+  scenario's rules (title, description, players and colours, teams, victory and loss
+  conditions), undo/redo, two-finger zoom and pan, save to your maps, and pick the map
+  under New game → Scenario in the game;
 - **Trackpad mode**: one finger moves the pointer, a tap clicks — handy on a small phone;
 - **Mobile work**: wide and notched-screen layouts, touch input (two-finger right click,
   two-finger map panning), Android log permissions, static build (one APK, no extra `.so`
   libraries), a new icon;
-- **Map editor research**: `docs/map-editor.md` records what porting `c_e_mod.exe` to this
-  runtime takes; not implemented yet.
 
 ## How to play
 
@@ -104,6 +110,7 @@ unpacked; the installer puts it in
 | Right click | two-finger tap |
 | Pan the map | two-finger drag |
 | Settings | gear at the top right of the title menu |
+| Map editor | pencil (✎) at the top right of the title menu |
 | Trackpad mode | in the settings: one finger moves the pointer, a tap clicks |
 
 ### 4. Multiplayer
@@ -119,7 +126,8 @@ reachable network).
 
 ## Known issues
 
-- **The map editor (c_e_mod.exe) is not ported** — on the phone you can play but not edit maps;
+- the map editor edits single scenario maps (`.h4c`; multi-map campaign files are refused);
+  editing event/trigger scripts (event points, conditions, actions) is not supported yet;
 - the APK is debug-signed;
 - an idle menu logs `watchdog: no frame presented` warnings (harmless);
 - some text drawn by the original engine (e.g. the copyright line on the title screen) can

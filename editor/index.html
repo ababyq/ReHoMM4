@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>ReHoMM4 地图编辑器</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <span class="brand">地图编辑器</span>
+    <button class="tb" id="btn-open">打开</button>
+    <button class="tb" id="btn-new">新建</button>
+    <button class="tb" id="btn-props">属性</button>
+    <button class="tb primary" id="btn-save">保存</button>
+    <button class="tb" id="btn-saveas">另存为</button>
+    <button class="tb icon" id="btn-undo" title="撤销" disabled>↶</button>
+    <button class="tb icon" id="btn-redo" title="重做" disabled>↷</button>
+    <div id="doc-title">未打开地图</div>
+    <button class="tb ghost" id="btn-exit">返回游戏</button>
+  </header>
+  <div id="main">
+    <aside id="sidebar">
+      <div id="modes">
+        <button class="mode active" data-mode="select"><span class="mi">🖐</span><span>选择</span></button>
+        <button class="mode" data-mode="terrain"><span class="mi">⛰</span><span>地形</span></button>
+        <button class="mode" data-mode="object"><span class="mi">🏰</span><span>对象</span></button>
+        <button class="mode" data-mode="erase"><span class="mi">🧽</span><span>擦除</span></button>
+      </div>
+      <div id="panel-select" class="panel">
+        <div id="sel-box" class="sel-box empty">未选中对象。<br><span class="dim">轻点地图上的对象查看 / 修改；单指拖动平移，双指缩放。</span></div>
+      </div>
+      <div id="panel-terrain" class="panel hidden">
+        <div class="sec">地形</div>
+        <div id="terrain-grid" class="terrain-grid"></div>
+        <div class="sec">道路</div>
+        <div id="road-grid" class="road-grid"></div>
+        <div class="sec">画笔</div>
+        <div id="brush-grid" class="btn-row"></div>
+        <div class="hint">轻点或拖动绘制。双指可平移、缩放地图。</div>
+      </div>
+      <div id="panel-object" class="panel hidden">
+        <div class="sec">放置对象</div>
+        <div id="picked-box" class="picked empty">先在下面选一个对象</div>
+        <div id="place-owner" class="owner-row"></div>
+        <div class="search-row"><input id="obj-search" type="search" placeholder="搜索对象…" autocomplete="off"><button id="obj-clear" class="mini">✕</button></div>
+        <div id="obj-cats" class="chips"></div>
+        <div id="obj-list" class="obj-list"></div>
+        <div class="hint">选好对象后轻点地图格子放置，可连续放置；双指平移、缩放。</div>
+      </div>
+      <div id="panel-erase" class="panel hidden">
+        <div class="hint">轻点或拖动移除格子上的对象（最上层的先删），地形不变。</div>
+        <div id="erase-count" class="eraser-count">当前层对象：0</div>
+      </div>
+    </aside>
+    <div id="stage">
+      <canvas id="map"></canvas>
+      <div id="hud">
+        <button id="zoom-out" class="hud-btn">−</button>
+        <button id="zoom-in" class="hud-btn">＋</button>
+        <button id="zoom-fit" class="hud-btn">适应</button>
+        <span id="hud-pos">—</span>
+      </div>
+      <div id="level-bar" class="hidden"></div>
+      <div id="empty-hint">还没有打开地图<br><span>点“新建”创建一张剧本地图，或“打开”编辑游戏自带 / 自己保存的地图</span></div>
+      <div id="toast"></div>
+    </div>
+  </div>
+</div>
+<div id="overlay" class="hidden"><div id="dialog"></div></div>
+<script src="data/catalog.js"></script>
+<script src="js/bundle.js"></script>
+</body>
+</html>

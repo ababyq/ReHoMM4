@@ -134,6 +134,13 @@ namespace h4::native {
 
 bool OpenUrl(const std::string& url) { return CallBool("h4OpenUrl", url); }
 bool RevealFolder(const std::string& path) { return CallBool("h4OpenFolder", path); }
+bool OpenEditor() {
+  bool opened = false;
+  Call("h4OpenEditor", "()Z", [&](JNIEnv* env, jclass cls, jmethodID m) {
+    opened = env->CallStaticBooleanMethod(cls, m);
+  });
+  return opened;
+}
 bool HasSyncChoice() { return true; }
 bool SyncOn() {
   bool on = false;

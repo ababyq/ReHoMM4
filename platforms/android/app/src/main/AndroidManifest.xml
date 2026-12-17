@@ -58,5 +58,15 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true" />
+        <!-- The map editor: editor/ in the app's assets (an HTML Canvas page) in a WebView, over the
+             game; opened from the main menu's ✎ (EditorActivity.java). -->
+        <activity
+            android:name=".EditorActivity"
+            android:label="地图编辑器"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:exported="false" />
     </application>
 </manifest>

@@ -2,6 +2,29 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.9
+
+A map editor in the app: ✎ on the main menu opens it (editor/ in the app's assets: an HTML page
+drawing the map and its objects on a Canvas in a WebView, over the game). It edits scenarios -
+single maps, not campaigns: open any of the game's own scenarios or the ones you saved, paint the
+terrain (all terrains and roads, both levels), place, move, change and erase objects (towns,
+mines, armies, heroes, treasures, monsters, ... and the rest of the catalog, with owners), edit
+the scenario's rules (title, description, players and their colours, teams, victory and loss
+conditions), and save the map into the player's maps' folder - New game > Scenario lists it, and
+the game plays it. The editor's page is plain HTML and Canvas 2D; on the desktop the same files
+open in a browser (file pickers instead of the in-app bridge) to edit .h4c files there.
+
+**New / 新增**
+
+- 应用内地图编辑器：主菜单多了一个 ✎ 按钮，点开进入编辑器。它用网页（HTML Canvas）画地图，
+  通过 WebView 嵌在应用里，和游戏共用同一份地图文件夹：
+  - 打开：游戏自带的全部剧本地图（655 张），以及自己保存的地图；只能编辑单张剧本，战役文件会提示不支持。
+  - 编辑：刷地形与道路（含地下层）、放对象（从约 2360 个模型对象里按类别/搜索挑选：城镇、矿、
+    军队、英雄、宝物、怪物、事件点……）、移动/删除对象、改归属和属性、改剧本规则（标题、说明、
+    玩家/颜色、队伍、胜负条件）。支持撤销/重做、双指缩放平移、适应屏幕。
+  - 保存：写入「我的地图」，回到游戏在「新游戏 → 剧本」里直接开局。未保存退出会询问。
+- 图标字体加入 ✎（Noto Sans Symbols 2 子集）。
+
 ## 0.6.8
 
 The Android app now lays its screens out for 1280x1024, the size the mod's battle fields are laid

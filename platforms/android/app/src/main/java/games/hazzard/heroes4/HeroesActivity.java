@@ -132,6 +132,21 @@ public class HeroesActivity extends SDLActivity {
         return true;
     }
 
+    // The map editor (EditorActivity: editor/ in the app's assets, an HTML page drawing the map
+    // on a Canvas and editing the scenario; the main menu's ✎ button).
+    public static boolean h4OpenEditor() {
+        final HeroesActivity a = self();
+        if (a == null) return false;
+        a.runOnUiThread(() -> {
+            try {
+                a.startActivity(new Intent(a, EditorActivity.class));
+            } catch (Exception e) {
+                // no editor
+            }
+        });
+        return true;
+    }
+
     // The Files app at a folder: the synced one (its label, SaveSync.syncedFolderLabel) or one of
     // the app's own.
     public static boolean h4OpenFolder(final String path) {

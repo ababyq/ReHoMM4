@@ -17,6 +17,9 @@ namespace h4::native {
 bool OpenUrl(const std::string& url);
 // The files app (Finder, Explorer, Android's Files) at the folder `path`. False: none.
 bool RevealFolder(const std::string& path);
+// The map editor where the app has one in its own window (Android: EditorActivity, the HTML
+// Canvas page in editor/ in the app's assets, started from the main menu's ✎). False: nowhere.
+bool OpenEditor();
 
 // The save sync where the system keeps it (iOS, the Mac: iCloud Drive or a picked folder,
 // save_sync_apple.mm; Android: a picked folder, SaveSync.java). Elsewhere (Linux, Windows) it is

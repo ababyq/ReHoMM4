@@ -129,6 +129,9 @@ if(TARGET h4_lifted)
     # SDLActivity loads libmain.so and calls its SDL_main (SDL_main.h).
     add_library(h4 SHARED ${_h4_sources} src/install/platform_android.cpp src/menu_button_android.cpp
                 $<TARGET_OBJECTS:h4_lifted>)
+    # The map editor: the ✎ button on the main menu, EditorActivity (the HTML Canvas page in
+    # editor/ in the app's assets).
+    target_compile_definitions(h4 PRIVATE H4_EDITOR=1)
     set_target_properties(h4 PROPERTIES OUTPUT_NAME main)
     target_link_libraries(h4 PRIVATE log android ${H4_INNOEXTRACT} ${H4_LZMA} z)
     # ffmpeg's arm64 assembly addresses its tables directly (adrp): with the static ffmpeg in a

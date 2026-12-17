@@ -24,4 +24,7 @@ bool RevealFolder(const std::string& path) {
   return true;
 }
 
+// (the map editor is the Android app's: editor/ in its assets)
+bool OpenEditor() { return false; }
+
 }  // namespace h4::native

@@ -19,5 +19,7 @@ bool OpenUrl(const std::string& url) {
 
 // (the Files app shows the app's own folder by itself: nothing to open)
 bool RevealFolder(const std::string&) { return false; }
+// (the map editor is the Android app's: editor/ in its assets)
+bool OpenEditor() { return false; }
 
 }  // namespace h4::native
