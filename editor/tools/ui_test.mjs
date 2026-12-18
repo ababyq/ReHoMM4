@@ -141,7 +141,7 @@ async function tap(x, y) {
 }
 const S = (js) => cdp.ev(`(() => { const S = window.__h4editor.S; return (${js}); })()`);
 async function cellScreen(x, y) {
-  const p = await S(`({ cx: S.ox + (${y} - ${x}) * S.d, cy: S.oy + (${y} + ${x}) * S.d })`);
+  const p = await S(`({ cx: S.ox + (${y} - ${x} + 1) * S.d, cy: S.oy + (${x} + ${y} + 1) * S.d / 2 })`);
   await tap(p.cx, p.cy);
 }
 // a free cell on the current level (and interior, so a 3x3 brush fits)
@@ -197,6 +197,61 @@ try {
   check(await cdp.ev('document.getElementById("overlay").classList.contains("hidden")'), 'dialog closed');
   check(await cdp.ev('document.getElementById("empty-hint").classList.contains("hidden")'), 'empty hint hidden');
   console.log('  shot ' + await shot('01_builtin_open.png'));
+
+  console.log('\n[2b] object palette pagination');
+  await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');
+  await cdp.ev('document.querySelector("#obj-clear").click()');
+  const PAL = await cdp.ev('window.__h4editor.PAL_PAGE');
+  const pgInfo = async () => {
+    const s = await S('({ page: S.pal.page, n: document.querySelectorAll("#obj-list .obj-item").length, info: document.getElementById("obj-pager").textContent, key: (document.querySelector("#obj-list .obj-item") || { dataset: {} }).dataset.key || "" })');
+    const m = /共 (\d+) 项 · 第 (\d+) \/ (\d+) 页/.exec(s.info);
+    return { ...s, total: m ? +m[1] : -1, shown: m ? +m[2] : -1, pages: m ? +m[3] : -1 };
+  };
+  check(PAL === 40, 'palette page size is 40', PAL);
+  let pg = await pgInfo();
+  check(pg.page === 1 && pg.shown === 1 && pg.n === 40 && pg.total > 80, 'all items: page 1 shows the first 40 of the total', pg);
+  check(pg.pages === Math.ceil(pg.total / PAL), 'page count = ceil(total / 40)', { pages: pg.pages, total: pg.total });
+  check(pg.key !== '' && await cdp.ev('document.querySelector("#obj-pager [data-page=\\"prev\\"]").disabled && document.querySelector("#obj-pager [data-page=\\"first\\"]").disabled'), 'prev/first disabled on first page');
+  const key1 = pg.key;
+  check(await cdp.ev('(() => { const p = document.getElementById("panel-object").getBoundingClientRect(); const g = document.getElementById("obj-pager").getBoundingClientRect(); return g.height > 0 && g.top >= p.top && Math.abs(g.bottom - p.bottom) <= 1; })()'), 'pager is pinned flush to the bottom of the panel');
+  await cdp.ev('document.getElementById("panel-object").scrollTop = 99999');
+  check(await cdp.ev('(() => { const p = document.getElementById("panel-object").getBoundingClientRect(); const g = document.getElementById("obj-pager").getBoundingClientRect(); return g.top >= p.top && Math.abs(g.bottom - p.bottom) <= 1; })()'), 'pager stays pinned flush to the bottom after scrolling the list to its end');
+  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
+  let pg2 = await pgInfo();
+  check(pg2.page === 2 && pg2.shown === 2 && pg2.n === Math.min(PAL, pg2.total - PAL), 'next → page 2 shows the next 40', pg2);
+  check(pg2.key !== key1 && pg2.key !== '', 'page 2 starts with a different object', { key1, key2: pg2.key });
+  check(await cdp.ev('(() => { const p = document.getElementById("panel-object").getBoundingClientRect(); const it = document.querySelector("#obj-list .obj-item").getBoundingClientRect(); return it.top >= p.top && it.top - p.top < 120; })()'), 'next page brings the first item of the new page into view at the top');
+  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"last\\"]").click()');
+  let pgl = await pgInfo();
+  check(pgl.page === pgl.pages && pgl.n === pgl.total - (pgl.pages - 1) * PAL, 'last → final page holds the remainder', pgl);
+  check(await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").disabled && document.querySelector("#obj-pager [data-page=\\"last\\"]").disabled'), 'next/last disabled on the last page');
+  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"first\\"]").click()');
+  check((await pgInfo()).key === key1, 'first → back to page 1, same first item');
+  // selecting an item works on any page
+  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
+  await cdp.ev('document.querySelector("#obj-list .obj-item").click()');
+  check(await cdp.ev('window.__h4editor.S.place !== null && document.querySelectorAll("#obj-list .obj-item.active").length === 1'), 'item picked from page 2 is marked active');
+  // search / clear / category change return to page 1
+  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
+  await cdp.ev('document.getElementById("obj-search").value = "a"; document.getElementById("obj-search").dispatchEvent(new Event("input", { bubbles: true }))');
+  let pgs = await pgInfo();
+  check(pgs.page === 1 && pgs.shown === 1 && pgs.n === 40 && pgs.pages > 1 && pgs.total < pg.total, 'searching resets to page 1 and the filtered hits page too', pgs);
+  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
+  check((await pgInfo()).page === 2 && (await pgInfo()).shown === 2, 'filtered results can be paged');
+  await cdp.ev('document.getElementById("obj-search").value = "dragon"; document.getElementById("obj-search").dispatchEvent(new Event("input", { bubbles: true }))');
+  pgs = await pgInfo();
+  check(pgs.page === 1 && pgs.total === 8 && pgs.pages === 1 && pgs.n === 8, 'narrow search: 8 dragon models, one page, no pager buttons', pgs);
+  check(await cdp.ev('document.querySelectorAll("#obj-pager [data-page]").length === 0'), 'pager buttons hidden for a single page of hits');
+  await cdp.ev('document.getElementById("obj-search").value = ""; document.getElementById("obj-search").dispatchEvent(new Event("input", { bubbles: true }))');
+  pg = await pgInfo();
+  check(pg.page === 1 && pg.n === 40, 'clearing the search returns to page 1 of all items', pg);
+  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
+  await cdp.ev('document.querySelector("#obj-cats [data-cat=\\"town\\"]").click()');
+  pg = await pgInfo();
+  check(pg.page === 1 && pg.total === 38 && pg.pages === 1 && pg.n === 38, 'category change resets to page 1 (town: 38 items, one page)', pg);
+  check(await cdp.ev('document.querySelectorAll("#obj-pager [data-page]").length === 0'), 'no pager buttons when everything fits on one page');
+  await cdp.ev('document.querySelector("#obj-clear").click()');
+  console.log('  shot ' + await shot('01b_pagination.png'));
 
   console.log('\n[3] place a hero (army) and a town on level 0');
   await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');

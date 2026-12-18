@@ -2,6 +2,31 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.11
+
+The map editor now draws the map with the original game's artwork instead of coloured diamonds
+and emoji markers: the terrain tiles (every terrain, rivers and roads, on both levels) and the
+adventure-map sprites of 2358 objects (towns, mines, dwellings, treasures, monsters, trees,
+mountains, ...) are cut from the game's own .h4r archives and built into the app, drawn in the
+game's 2:1 isometric projection at its pixel scale. The object list and the picked-object box
+show the same sprites. Heroes/armies without an adventure sprite keep their emoji marker, and
+the transition masks stored in official maps stay data-only for now.
+
+**New / 新增**
+
+- 编辑器地图画面换成原版素材：地形用游戏自带的地形元图块铺画（水、草、沙、雪、岩浆、地下、
+  魔法地形、河流、道路，两层都有），对象换成 2358 个模型的冒险地图原版精灵（城镇、矿、
+  生物巢穴、宝物、怪物、树、山……），按游戏自己的 2:1 等距视角和像素比例绘制；对象列表和
+  “已选对象”框也显示精灵缩略图。
+- 对象面板分页：每页 40 项，底部固定一条分页栏（共 N 项 · 第 x / y 页 + 首页 / 上一页 /
+  下一页 / 末页），不再只给前 80 项然后提示“请用搜索缩小范围”；搜索和切分类后回到第 1 页，
+  换页自动把新一页的第一项滚到可视区顶部，只有一页时只显示“共 N 项”。
+- 素材由 `editor/tools/extract_art.py` 从游戏的 `.h4r` 资源包切出（约 10 MB，打在 APK 的
+  `assets/editor/art/` 里）；素材缺失时会退回以前的色块 + 表情图标。
+- 仍显示为小图标的：英雄、守军等军队对象（没有对应的冒险地图精灵）。官方地图里存的过渡
+  掩码（地形交界）不参与编辑器画面，所以有过渡数据的官方地图在编辑器里交界处会比游戏里
+  生硬；编辑器里新画的地图（无过渡数据）在编辑器和游戏里看到的地面一致。
+
 ## 0.6.10
 
 The map editor's own scenarios now go into one fixed folder, `My Maps`, which the game's

@@ -19,6 +19,85 @@ const canvas = $('map');
 const stage = $('stage');
 const ctx = canvas.getContext('2d');
 
+/* ================================================================ game art */
+
+// The original adventure-map pictures: terrain metatiles and object sprites cut from the game's
+// .h4r archives by editor/tools/extract_art.py into editor/art (window.H4_ART from art/manifest.js).
+// Without the art (or before an image has loaded) the renderer falls back to flat diamonds + emoji.
+const ART = (window.H4_ART && window.H4_ART.terrain && window.H4_ART.models) ? window.H4_ART : null;
+const ART_IMG = new Map();   // manifest path -> Image (._ok once loaded)
+const ART_TILE = new Map();  // composed 64x32 tile -> canvas
+const TERR_BASE = ['water', 'grass', 'rough', 'swamp', 'lava', 'snow', 'sand', 'dirt', 'subterranean',
+  'river.water', 'river.lava', 'river.ice', 'magic.all', 'magic.life', 'magic.order',
+  'magic.death', 'magic.chaos', 'magic.nature', 'special.personal_combat'];
+const ROAD_RES = ['', 'gravel', 'dirt', 'cobblestone'];
+
+function artImage(fn) {
+  let im = ART_IMG.get(fn);
+  if (!im) {
+    im = new Image();
+    im._ok = false;
+    im.onload = () => { im._ok = true; requestRender(); };
+    im.src = 'art/' + fn;
+    ART_IMG.set(fn, im);
+    return null;
+  }
+  return im._ok ? im : null;
+}
+
+// The pictures a terrain draws with: two alternating variants per base terrain and subtype
+// (water .. subterranean), rivers and the dark/order magic terrains; magic.all / life / order
+// have a single picture.
+function terrKeys(terrain, subtype) {
+  if (terrain == null || terrain < 0 || terrain >= TERR_BASE.length) return null;
+  const base = TERR_BASE[terrain], sub = ((subtype | 0) & 1) + 1;
+  if (terrain <= 8) return [base + '.' + sub + '.1', base + '.' + sub + '.2'];
+  if (terrain <= 11 || terrain >= 15) return [base + '.1', base + '.2'];
+  return [base];
+}
+function roadKeys(road) {
+  const r = ROAD_RES[road | 0];
+  return r ? ['road.' + r + '.1', 'road.' + r + '.2'] : null;
+}
+
+// One 64x32 map tile laid out the way the game draws maps without stored transitions: four
+// 10x10 metatiles overlap each cell, alternating the two pictures by (block row + block column)
+// parity; also how the game's own map editor keeps uniform ground.
+function tileImage(keys, row, col) {
+  const ir = Math.floor(row / 5), ic = Math.floor(col / 5);
+  const r5 = row % 5, c5 = col % 5, par = (ir + ic) & 1;
+  const ck = keys.join('|') + '@' + r5 + ',' + c5 + ',' + par;
+  let cv = ART_TILE.get(ck);
+  if (cv) return cv;
+  const ims = [];
+  for (let e = 0; e < 2; e++) {
+    for (let f = 0; f < 2; f++) {
+      const key = keys[(ir + ic + e + f) & 1] || keys[0];
+      const fn = ART.terrain[key];
+      if (!fn) return null;
+      const im = artImage(fn);
+      if (!im) return null;
+      ims.push({ e, f, im });
+    }
+  }
+  cv = document.createElement('canvas');
+  cv.width = 64; cv.height = 32;
+  const c2 = cv.getContext('2d');
+  for (const { e, f, im } of ims) {
+    const r = r5 + 5 * e, c = c5 + 5 * f;   // our map cell inside this 10x10 metatile
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const rr = r + dr, cc = c + dc;
+        if (rr < 0 || rr > 9 || cc < 0 || cc > 9) continue;
+        // the neighbour tile's box in the metatile picture, relative to our cell's box
+        c2.drawImage(im, 288 + (cc - rr) * 32, (rr + cc) * 16, 64, 32, (dc - dr) * 32, (dr + dc) * 16, 64, 32);
+      }
+    }
+  }
+  ART_TILE.set(ck, cv);
+  return cv;
+}
+
 /* ================================================================ tables */
 
 const COLORS = [
@@ -140,6 +219,7 @@ function buildPalette() {
     const cat = TYPE_CAT[m.type] || 'other';
     ALL_ITEMS.push({
       key: 'm:' + m.model, name: m.model, sub: TYPE_LABEL[m.type] || m.type, icon: TYPE_ICON[m.type] || '⬜',
+      thumb: (ART && ART.models[m.model]) ? ('art/' + ART.models[m.model].f) : null,
       type: m.type, cat, count: m.total, rank: 0,
       template: { model: m.model, modelRaw: null, kind: m.kinds, body: m.body, ownerAt: m.ownerAt, isArmy: false, owner: null },
     });
@@ -160,7 +240,7 @@ const S = {
   d: 12, ox: 0, oy: 0, fitD: 12,
   undo: [], redo: [],
   maps: [], mapsLoaded: false,
-  pal: { cat: 'all', q: '' },
+  pal: { cat: 'all', q: '', page: 1 },
   stroke: null,
 };
 const ptrs = new Map();
@@ -202,15 +282,17 @@ function cellOf(x, y) {
 function pickCell(px, py) {
   const G = S.G;
   if (!G) return null;
-  const u = (px - S.ox) / S.d, v = (py - S.oy) / S.d;
-  const xf = (v - u) / 2, yf = (v + u) / 2;
-  const x0 = Math.floor(xf), y0 = Math.floor(yf);
+  // 2:1 view: cell (x,y) corner at u = y - x, v = x + y, centre at u = y - x + 1, v = x + y + 1
+  const u = (px - S.ox) / S.d, v = 2 * (py - S.oy) / S.d;
+  const xc = (v - u) / 2, yc = (v + u - 2) / 2;
+  const x0 = Math.floor(xc), y0 = Math.floor(yc);
   let best = null, bd = 1e9;
-  for (let ax = 0; ax <= 1; ax++) {
-    for (let ay = 0; ay <= 1; ay++) {
+  for (let ax = -1; ax <= 2; ax++) {
+    for (let ay = -1; ay <= 2; ay++) {
       const x = x0 + ax, y = y0 + ay;
       if (!cellOf(x, y)) continue;
-      const dd = (x - xf) * (x - xf) + (y - yf) * (y - yf);
+      const du = (y - x + 1) - u, dv = (x + y + 1) - v;
+      const dd = du * du + dv * dv;
       if (dd < bd) { bd = dd; best = { x, y }; }
     }
   }
@@ -221,15 +303,17 @@ function fitView() {
   if (!S.doc || !S.G) return;
   const G = S.G;
   const W = stage.clientWidth || 800, H = stage.clientHeight || 600;
-  const uw = (G.umax - G.umin + 2), vh = (G.vmax - G.vmin + 2);
-  const d = Math.max(1.5, Math.min(W / uw, H / vh) * 0.96);
+  // 2:1 board: u = y - x runs umin..umax, v = x + y runs vmin..vmax; a cell is 2d wide and d
+  // tall (u spans 2 beyond the cell coordinates, v spans 2 -> d/2 each)
+  const uw = G.umax - G.umin + 2, vh = (G.vmax - G.vmin + 2) / 2;
+  const d = Math.max(0.8, Math.min(W / uw, H / vh) * 0.96);
   S.fitD = d; S.d = d;
-  S.ox = W / 2 - ((G.umin + G.umax) / 2) * d;
-  S.oy = H / 2 - ((G.vmin + G.vmax) / 2) * d;
+  S.ox = W / 2 - ((G.umin + G.umax + 2) / 2) * d;
+  S.oy = H / 2 - ((G.vmin + G.vmax + 2) / 4) * d;
 }
 
 function minD() { return Math.max(1.5, S.fitD * 0.45); }
-function maxD() { return Math.max(S.fitD * 2.4, 38); }
+function maxD() { return Math.max(70, S.fitD * 3); }
 
 function zoomAt(px, py, factor) {
   const d0 = S.d;
@@ -317,54 +401,96 @@ function render() {
   if (!S.doc || !S.G) return;
   const doc = S.doc, G = S.G, d = S.d, ox = S.ox, oy = S.oy, lv = S.level;
   const base = lv * G.per;
-  const vx0 = -d * 1.5, vx1 = W + d * 1.5, vy0 = -d * 1.5, vy1 = H + d * 1.5;
-  // tiles
+  // tiles (2:1: cell (x,y) top corner at ox+(y-x)*d, oy+(x+y)*d/2; a tile is 2d wide, d tall)
+  const ux0 = -ox / d - 3, ux1 = (W - ox) / d + 3;
+  const vy0 = -oy * 2 / d - 3, vy1 = (H - oy) * 2 / d + 3;
   for (let x = 0; x < G.N; x++) {
     const f = G.first[x], e = G.end[x];
     if (e <= f) continue;
+    const y0 = Math.max(f, Math.ceil(x + ux0), Math.ceil(vy0 - x));
+    const y1 = Math.min(e - 1, Math.floor(x + ux1), Math.floor(vy1 - x));
+    if (y0 > y1) continue;
     const off = base + G.off[x];
-    for (let y = f; y < e; y++) {
-      const cx = ox + (y - x) * d, cy = oy + (y + x) * d;
-      if (cx < vx0 || cx > vx1 || cy < vy0 || cy > vy1) continue;
+    for (let y = y0; y <= y1; y++) {
       const t = doc.tiles[off + (y - f)];
       if (!t) continue;
-      ctx.fillStyle = TERRAIN_CSS[t.terrain] || '#555';
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - d); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - d, cy);
-      ctx.closePath();
-      ctx.fill();
-      if (d >= 7) { ctx.strokeStyle = 'rgba(0,0,0,0.17)'; ctx.lineWidth = 1; ctx.stroke(); }
-      if (t.subtype) {
-        ctx.fillStyle = 'rgba(0,0,0,0.10)';
-        ctx.beginPath();
-        ctx.moveTo(cx, cy - d * 0.55); ctx.lineTo(cx + d * 0.55, cy); ctx.lineTo(cx, cy + d * 0.55); ctx.lineTo(cx - d * 0.55, cy);
-        ctx.closePath(); ctx.fill();
+      const bx = ox + (y - x) * d, by = oy + (x + y) * d / 2;
+      const keys = ART ? terrKeys(t.terrain, t.subtype) : null;
+      const cv = keys ? tileImage(keys, x, y) : null;
+      if (cv) {
+        ctx.imageSmoothingEnabled = d < 32;
+        ctx.drawImage(cv, bx, by, 2 * d, d);
+        if (t.road) {
+          const rk = roadKeys(t.road);
+          const rcv = rk ? tileImage(rk, x, y) : null;
+          if (rcv) ctx.drawImage(rcv, bx, by, 2 * d, d);
+          else { ctx.imageSmoothingEnabled = true; drawRoadDot(bx + d, by + d / 2, d, t.road); }
+        }
+        ctx.imageSmoothingEnabled = true;
+      } else {
+        drawFlatTile(bx, by, d, t);
       }
-      if (t.road) drawRoadDot(cx, cy, d, t.road);
     }
   }
-  // objects of current level
-  const objs = doc.objects;
-  for (let i = 0; i < objs.length; i++) {
-    const o = objs[i];
-    if (o.level !== lv) continue;
-    if (!cellOf(o.x, o.y)) continue;
-    const cx = ox + (o.y - o.x) * d, cy = oy + (o.y + o.x) * d;
-    if (cx < vx0 - 24 || cx > vx1 + 24 || cy < vy0 - 24 || cy > vy1 + 24) continue;
+  // objects of the current level: the original sprites where extracted, emoji fallback otherwise;
+  // far to near by the bottom-most footprint cell (x + y + footprint - 1)
+  const list = [];
+  for (let i = 0; i < doc.objects.length; i++) {
+    const o = doc.objects[i];
+    if (o.level !== lv || !cellOf(o.x, o.y)) continue;
+    const meta = (ART && !o.isArmy) ? ART.models[o.model] : null;
+    list.push({ o, meta, k: o.x + o.y + (meta ? (meta.fw - 1) + (meta.fh - 1) : 0), i });
+  }
+  list.sort((a, b) => (a.k - b.k) || (a.i - b.i));
+  for (const it of list) {
+    const o = it.o;
+    const cx = ox + (o.y - o.x + 1) * d, cy = oy + (o.x + o.y + 1) * d / 2;
+    let im = null;
+    if (it.meta) {
+      im = artImage(it.meta.f);
+      if (im) {
+        const s = d / 32;
+        const dx = cx + it.meta.x * s, dy = (cy - d / 2) + it.meta.y * s;
+        const dw = it.meta.w * s, dh = it.meta.h * s;
+        if (dx + dw < -8 || dx > W + 8 || dy + dh < -8 || dy > H + 8) continue;
+        ctx.imageSmoothingEnabled = s < 1;
+        ctx.drawImage(im, dx, dy, dw, dh);
+        ctx.imageSmoothingEnabled = true;
+        continue;
+      }
+    }
+    if (cx < -40 || cx > W + 40 || cy < -40 || cy > H + 40) continue;
     drawObject(o, cx, cy, d);
   }
-  // selection
+  // selection (diamond around the object's cell)
   if (S.sel && S.sel.level === lv && cellOf(S.sel.x, S.sel.y)) {
     const o = S.sel;
-    const cx = ox + (o.y - o.x) * d, cy = oy + (o.y + o.x) * d;
+    const cx = ox + (o.y - o.x + 1) * d, cy = oy + (o.x + o.y + 1) * d / 2;
     ctx.strokeStyle = '#f3cd77';
-    ctx.lineWidth = Math.max(2, d * 0.16);
+    ctx.lineWidth = Math.max(2, d * 0.1);
     ctx.beginPath();
-    ctx.moveTo(cx, cy - d); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - d, cy);
+    ctx.moveTo(cx, cy - d / 2); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d / 2); ctx.lineTo(cx - d, cy);
     ctx.closePath();
     ctx.stroke();
   }
-  // move hint: target under last pointer? (not tracked here)
+}
+
+// flat diamond in the screen colour of a terrain, for when a tile's picture is not available
+function drawFlatTile(bx, by, d, t) {
+  const cx = bx + d, cy = by + d / 2;
+  ctx.fillStyle = TERRAIN_CSS[t.terrain] || '#555';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - d / 2); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d / 2); ctx.lineTo(cx - d, cy);
+  ctx.closePath();
+  ctx.fill();
+  if (d >= 7) { ctx.strokeStyle = 'rgba(0,0,0,0.17)'; ctx.lineWidth = 1; ctx.stroke(); }
+  if (t.subtype) {
+    ctx.fillStyle = 'rgba(0,0,0,0.10)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - d * 0.275); ctx.lineTo(cx + d * 0.55, cy); ctx.lineTo(cx, cy + d * 0.275); ctx.lineTo(cx - d * 0.55, cy);
+    ctx.closePath(); ctx.fill();
+  }
+  if (t.road) drawRoadDot(cx, cy, d, t.road);
 }
 
 /* ================================================================ undo */
@@ -904,20 +1030,33 @@ function paletteItems() {
   return items;
 }
 
+const PAL_PAGE = 40;  // object-palette items per page
+
 function renderPalette() {
   const chips = $('obj-cats');
   chips.innerHTML = CATS.filter((c) => c.id !== 'other' || ALL_ITEMS.some((it) => it.cat === 'other')).map((c) =>
     `<button class="chip${S.pal.cat === c.id ? ' active' : ''}" data-cat="${c.id}">${esc(c.name)}</button>`).join('');
   const items = paletteItems();
-  const list = $('obj-list');
-  const show = items.slice(0, 80);
+  const total = items.length;
+  const pages = Math.max(1, Math.ceil(total / PAL_PAGE));
+  S.pal.page = Math.min(pages, Math.max(1, S.pal.page | 0));
+  const page = S.pal.page;
+  const show = items.slice((page - 1) * PAL_PAGE, page * PAL_PAGE);
   let html = show.map((it) => {
     const active = S.place === it ? ' active' : '';
-    return `<div class="obj-item${active}" data-key="${esc(it.key)}"><span class="oi">${it.icon}</span><div class="ot"><div class="on">${esc(it.name)}</div><div class="om">${esc(it.sub)}</div></div><span class="oc">${it.count != null ? it.count : ''}</span></div>`;
+    const pic = it.thumb ? `<img src="${it.thumb}" alt="">` : it.icon;
+    return `<div class="obj-item${active}" data-key="${esc(it.key)}"><span class="oi">${pic}</span><div class="ot"><div class="on">${esc(it.name)}</div><div class="om">${esc(it.sub)}</div></div><span class="oc">${it.count != null ? it.count : ''}</span></div>`;
   }).join('');
-  if (items.length > 80) html += `<div class="obj-more">还有 ${items.length - 80} 项，请用搜索或分类缩小范围</div>`;
-  if (!items.length) html += `<div class="obj-more">没有匹配的对象</div>`;
-  list.innerHTML = html;
+  if (!total) html += `<div class="obj-more">没有匹配的对象</div>`;
+  $('obj-list').innerHTML = html;
+  const pager = $('obj-pager');
+  if (!total) { pager.innerHTML = ''; return; }
+  let nav = '';
+  if (pages > 1) {
+    const dis = (p) => page === p ? ' disabled' : '';
+    nav = `<div class="pg-btns"><button class="btn small" data-page="first"${dis(1)}>« 首页</button><button class="btn small" data-page="prev"${dis(1)}>‹ 上一页</button><button class="btn small" data-page="next"${dis(pages)}>下一页 ›</button><button class="btn small" data-page="last"${dis(pages)}>末页 »</button></div>`;
+  }
+  pager.innerHTML = `<div class="pg-info">共 ${total} 项 · 第 ${page} / ${pages} 页</div>${nav}`;
 }
 
 function renderPicked() {
@@ -929,7 +1068,7 @@ function renderPicked() {
   }
   const p = S.place;
   el.className = 'picked';
-  el.innerHTML = `<span class="pi">${p.icon}</span><div style="min-width:0"><div class="pn">${esc(p.name)}</div><div class="pw">${esc(p.sub)}</div></div>`;
+  el.innerHTML = `<span class="pi">${p.thumb ? `<img src="${p.thumb}" alt="">` : p.icon}</span><div style="min-width:0"><div class="pn">${esc(p.name)}</div><div class="pw">${esc(p.sub)}</div></div>`;
 }
 
 function renderPlaceOwners() {
@@ -1294,6 +1433,7 @@ function bindEvents() {
     const b = e.target.closest('[data-cat]');
     if (!b) return;
     S.pal.cat = b.dataset.cat;
+    S.pal.page = 1;
     renderPalette();
   });
   $('obj-list').addEventListener('click', (e) => {
@@ -1304,14 +1444,30 @@ function bindEvents() {
     S.place = it;
     renderPicked(); renderPalette();
   });
+  $('obj-pager').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-page]');
+    if (!b || b.disabled) return;
+    const pages = Math.max(1, Math.ceil(paletteItems().length / PAL_PAGE));
+    let p = S.pal.page;
+    const k = b.dataset.page;
+    if (k === 'first') p = 1; else if (k === 'prev') p -= 1; else if (k === 'next') p += 1; else p = pages;
+    p = Math.min(pages, Math.max(1, p));
+    if (p === S.pal.page) return;
+    S.pal.page = p;
+    renderPalette();
+    // bring the top of the new page back into view (the pager sits at the bottom of the panel)
+    const panel = $('panel-object'), list = $('obj-list');
+    panel.scrollTop = Math.max(0, list.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 6);
+  });
   const search = $('obj-search');
   search.addEventListener('input', () => {
     S.pal.q = search.value || '';
     if (S.pal.cat !== 'all' && S.pal.cat !== 'hero') { S.pal.cat = 'all'; }
+    S.pal.page = 1;
     renderPalette();
   });
   $('obj-clear').addEventListener('click', () => {
-    search.value = ''; S.pal.q = ''; S.pal.cat = 'all'; renderPalette();
+    search.value = ''; S.pal.q = ''; S.pal.cat = 'all'; S.pal.page = 1; renderPalette();
   });
   $('place-owner').addEventListener('click', (e) => {
     const b = e.target.closest('[data-powner]');
@@ -1346,7 +1502,7 @@ function bindEvents() {
 }
 
 // Dev/test hook: lets the automated UI smoke test inspect state without reaching into the closure.
-window.__h4editor = { S, fitView, requestRender, TOKEN: 'H4EDITOR' };
+window.__h4editor = { S, fitView, requestRender, TOKEN: 'H4EDITOR', PAL_PAGE };
 
 function init() {
   buildPalette();

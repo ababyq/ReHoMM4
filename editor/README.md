@@ -12,14 +12,21 @@
   规则、玩家、队伍、胜负条件、bitset、对象体、地形；文本按 cp437 无损往返 GBK 中文）。
   编码结果与官方 EQmod 地图逐字节一致（655 张全过，见下）。
 - `js/app.js`：编辑器本体——等距 2:1 菱形画布渲染、选择/地形/对象/擦除模式、对象目录
-  与搜索、属性对话框、新建/打开/另存、撤销重做、双指缩放平移、脏标记与退出确认、
+  与搜索（每页 40 项，底部固定分页栏：共 N 项 · 第 x/y 页 + 首页/上一页/下一页/末页；搜索、
+  清空、切分类回到第 1 页）、属性对话框、新建/打开/另存、撤销重做、双指缩放平移、脏标记与退出确认、
   保存（`H4E` 桥）与浏览器回退。
 - `data/catalog.js`：对象目录，由 `tools/mine_catalog.mjs` 从官方 EQmod 地图语料里
   挖掘生成（2360 个模型、类型/分类/占地、可设归属的模型、军队体模板等）。
+- `art/`：原版冒险地图的画面素材（不入库，由 `tools/extract_art.py` 从游戏的 `.h4r`
+  资源包切出）：`terr/<地形资源>.<1|2>.webp` 是 64×32 的地形元图块（61 张，水/草/沙/雪/
+  岩浆/地下/魔法地形/河流/道路等），`obj/<序号>.webp` 是 2358 个对象的原版冒险地图
+  小人/城镇/矿山等精灵图（按 `adv_object.<模型名>.h4d` 的图层合成），`manifest.js` 记录
+  地形键与「模型名 → 精灵图文件 + 锚点/占地」的对照。共约 10 MB。
 - `js/bundle.js`：`js/h4c.js` + `js/app.js` 拼成的单文件（WebView 里 `file://` 下 ES
   module 被 CORS 拦截）；APK 打包时拷的是它。改完 `js/*.js` 要重新 `bundle`。
 - `tools/`：`bundle.mjs`（拼 bundle）、`mine_catalog.mjs`（重建目录）、`roundtrip.mjs`
-  （格式往返测试）、`ui_test.mjs`（无头 Chrome/Edge 的端到端 UI 测试，带 H4E 桥模拟）。
+  （格式往返测试）、`ui_test.mjs`（无头 Chrome/Edge 的端到端 UI 测试，带 H4E 桥模拟）、
+  `extract_art.py`（切原版素材）、`art_preview.mjs`（无头浏览器打开真实地图截图预览）。
 
 ## 常用命令（Node 18+，本机在 `D:\Program Files\nodejs\node.exe`）
 
@@ -29,7 +36,15 @@ node tools/bundle.mjs                       # 重新生成 js/bundle.js
 node tools/roundtrip.mjs <官方地图目录>      # 解码再编码，对象体/地形逐字节比对
 node tools/mine_catalog.mjs <官方地图目录>   # 重建 data/catalog.js（约 20 秒）
 node tools/ui_test.mjs <官方地图目录>        # 无头浏览器 UI 冒烟测试（需 Chrome 或 Edge）
+python tools/extract_art.py                  # 重新切原版素材 → editor/art（约 40 秒；需 Pillow 的 WebP）
+node tools/art_preview.mjs <某张地图.h4c> <输出.png>   # 截一张真实地图的编辑器画面
 ```
+
+`extract_art.py` 默认读 `E:\Game\windows\Heroes4 EQmod\Data`（`--data` 可改目录）：从
+`heroes4.h4r` / `x2.h4r` / `storm.h4r` / `equi.h4r` / `new_mod.h4r` 等资源包里读
+`terrain.terrain.<资源>` 的地形元图块（10×10 个 64×32 图块，按 `h4r` 的 `Terrain` 规则
+裁出 640×352 的元图）和 `adv_object.<模型>.h4d` 的图层（底图+帧、影子）合成精灵图；
+`models` 名单取自 `data/catalog.js`。
 
 `<官方地图目录>` 是原版/EQmod 的 `maps` 目录（本机语料：`E:\Android\game_data\Heroes4 EQmod\maps`，
 719 个 `.h4c`，其中 655 个剧本、64 个战役；战役容器编辑时会提示不支持）。
@@ -53,11 +68,18 @@ node tools/ui_test.mjs <官方地图目录>        # 无头浏览器 UI 冒烟�
   `h4/ui_text/zh.json`）；`H4E` 回调由 `h4/src/menu_button_android.cpp` 的
   `h4::native::OpenEditor` 接到 `HeroesActivity.h4OpenEditor()`。
 - 打包脚本 `platforms/android/package_apk2.sh` 把 `index.html`、`style.css`、
-  `js/bundle.js`、`data/catalog.js` 拷进 APK 的 `assets/editor/`。
+  `js/bundle.js`、`data/catalog.js`、`art/` 拷进 APK 的 `assets/editor/`。
 
 ## 已知限制
 
 - 只编辑单张剧本地图；多图战役文件拒绝打开。
+- 画面是自己按 `h4r` 的规则用原版素材重画的（2:1 等距投影）：地形用「均匀铺设」规则
+  （每 5 格一组的元图块交错叠出 64×32 的地表格子，即游戏对没有存过渡数据的地图的画法），
+  所以编辑器里新画的、以及没有过渡数据的官方地图，地面与游戏内一致；有过渡数据的官方
+  地图在编辑器里会看到地形交界处的拼接比游戏里生硬（那些过渡掩码 `transitions` 没有
+  用在编辑器画面里，但存盘时原样保留）。道路按普通元图块叠画，没有过渡。
+- 军队类对象（英雄、城堡/矿里的守军等 `isArmy` 或没有冒险精灵的）仍显示为表情小图标；
+  其余 2358 个对象直接显示原版精灵。
 - 事件/触发器脚本（事件点、触发条件与动作）还不能编辑：对象以数据体整体保留，
   移动/归属/占地可改，未知类型按原始字节存回。
 - 对象目录来自官方地图里出现过的模型；没在语料里出现的模型不在列表里。

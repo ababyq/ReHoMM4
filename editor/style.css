@@ -96,6 +96,7 @@ input, textarea, select { font: inherit; color: var(--text); }
   display: flex; align-items: center; gap: 8px; min-height: 46px; }
 .picked.empty { border-color: var(--line); color: var(--dim); }
 .picked .pi { font-size: 22px; line-height: 1; }
+.picked .pi img { width: 44px; height: 34px; object-fit: contain; image-rendering: pixelated; display: block; }
 .picked .pn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picked .pw { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .owner-row { display: flex; gap: 5px; flex-wrap: wrap; }
@@ -110,13 +111,22 @@ input, textarea, select { font: inherit; color: var(--text); }
 .obj-list { display: flex; flex-direction: column; gap: 4px; }
 .obj-item { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 8px; border-radius: 9px; border: 1px solid transparent;
   background: var(--bg3); text-align: left; width: 100%; }
-.obj-item .oi { font-size: 20px; width: 26px; text-align: center; flex: none; line-height: 1; }
+.obj-item .oi { font-size: 20px; width: 34px; text-align: center; flex: none; line-height: 1; }
+.obj-item .oi img { width: 34px; height: 28px; object-fit: contain; image-rendering: pixelated; display: block; margin: 0 auto; }
 .obj-item .ot { min-width: 0; flex: 1; }
 .obj-item .on { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .obj-item .om { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .obj-item .oc { font-size: 11px; color: var(--dim); flex: none; }
 .obj-item.active { border-color: var(--gold); background: #322a1b; }
 .obj-more { color: var(--dim); font-size: 12px; text-align: center; padding: 8px; }
+#panel-object { padding-bottom: 0; }
+.obj-pager { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 6px;
+  margin: 0 -10px; padding: 8px 10px 10px; background: var(--bg2); border-top: 1px solid var(--line); }
+.obj-pager:empty { display: none; }
+.obj-pager .pg-info { color: var(--dim); font-size: 12px; text-align: center; }
+.obj-pager .pg-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.obj-pager .pg-btns .btn { flex: 1 1 0; min-width: 58px; padding: 0 4px; white-space: nowrap; }
+.obj-pager .btn:disabled { opacity: 0.35; }
 .eraser-count { font-size: 13px; color: var(--dim); }
 
 /* ---------- stage ---------- */
