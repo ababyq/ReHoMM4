@@ -411,6 +411,50 @@ function buildPalette() {
   }
 }
 
+/* ---- extra original-editor tools: road, rock, obstacles, elevation ---- */
+// rock 1 = cave wall ("岩壁"), 2 = stone wall ("石壁"), 0 clears it (original "Rock tool")
+const ROCK_OPTIONS = [
+  { v: 1, name: '岩壁（洞窟）', css: '#0b0a0e' },
+  { v: 2, name: '石壁（石质）', css: '#4a443d' },
+  { v: 0, name: '清除岩石', css: '' },
+];
+const OBST_PREFIX_LABEL = { trees: '树木', mountains: '山脉', rocks: '岩石', shrubs: '灌木', flowers: '花卉', Logs: '倒木', Stumps: '树桩', Mushrooms: '蘑菇' };
+const OBST_PART_LABEL = {
+  Autumn: '秋色', Dead: '枯树', Desert: '沙漠', Grass: '草地', 'Grass rough': '草地·荒地', Lava: '熔岩', Rough: '荒地',
+  Sand: '沙地', Snow: '雪地', Subterranean: '地下', Swamp: '沼泽', Swamps: '沼泽', Water: '水域', Pine: '松树',
+  'Snow tufts': '雪丛', Vines: '藤蔓', brush: '灌木丛', cactus: '仙人掌', cattails: '香蒲', reeds: '芦苇', subterranean: '地下',
+};
+const OBST = { families: [], byName: new Map() };
+function obstLabel(name) {
+  const parts = name.split('.');
+  if (parts.length === 1) return OBST_PREFIX_LABEL[parts[0]] || parts[0];
+  return (OBST_PREFIX_LABEL[parts[0]] || parts[0]) + ' · ' + (OBST_PART_LABEL[parts[1]] || parts[1]);
+}
+// The original editor's forest / mountain / other-object brush: every obstacle family of object
+// models (variants of one kind of tree, rock, mountain, shrub...) that maps use as scenery.
+function buildObstacleFamilies() {
+  const map = new Map();
+  for (const it of ALL_ITEMS) {
+    const tpl = it.template;
+    if (!tpl || !tpl.model || tpl.isArmy) continue;
+    const mm = /^(trees|shrubs|mountains|rocks|flowers|Logs|Stumps|Mushrooms)\.([^.]+)/.exec(tpl.model);
+    if (!mm) continue;
+    const base = mm[1];
+    const fam = (base === 'flowers' || base === 'Logs' || base === 'Stumps' || base === 'Mushrooms') ? base : base + '.' + mm[2];
+    if (!map.has(fam)) map.set(fam, []);
+    map.get(fam).push(it);
+  }
+  const rank = { trees: 0, mountains: 1, rocks: 2, shrubs: 3, flowers: 4, Logs: 5, Stumps: 6, Mushrooms: 7 };
+  const names = [...map.keys()].sort((a, b) => {
+    const pa = rank[a.split('.')[0]], pb = rank[b.split('.')[0]];
+    return (pa - pb) || (a < b ? -1 : a > b ? 1 : 0);
+  });
+  OBST.families = names.map((name) => ({ name, label: obstLabel(name), items: map.get(name) }));
+  OBST.byName = new Map(OBST.families.map((f) => [f.name, f]));
+}
+const ELEV_STEP = 8, ELEV_MAX_DELTA = 16;   // heights 0..255, corners differ by at most 16
+const PAINT_MODES = { terrain: 1, road: 1, rock: 1, obstacle: 1, elevation: 1, erase: 1 };
+
 /* ================================================================ state */
 
 const S = {
@@ -420,6 +464,12 @@ const S = {
   place: null, placeOwner: 'auto',
   terrain: { terrain: 1, subtype: 0, road: 0 },
   brush: 1,
+  rockVal: 1,
+  obstFamily: 'trees.Grass',
+  obstAmount: 35,
+  elevDir: 1,
+  view: { heights: false, grid: false },
+  vg: null,
   level: 0,
   d: 12, ox: 0, oy: 0, fitD: 12,
   undo: [], redo: [],
@@ -462,6 +512,21 @@ function cellOf(x, y) {
   const G = S.G;
   if (!G || x < 0 || x >= G.N) return false;
   return y >= G.first[x] && y < G.end[x];
+}
+
+// Height vertices: one more row than tiles (vertexRowRanges); tile (x,y) has the corners
+// (x,y) top, (x,y+1) right, (x+1,y+1) bottom, (x+1,y) left.  One byte per vertex, per level.
+function vertexGeom(doc) {
+  const N = doc.rules.size, vr = vertexRowRanges(N);
+  const vf = new Int32Array(N + 1), ve = new Int32Array(N + 1), vo = new Int32Array(N + 1);
+  let vper = 0;
+  for (let r = 0; r <= N; r++) { vf[r] = vr[r][0]; ve[r] = vr[r][1]; vo[r] = vper; vper += ve[r] - vf[r]; }
+  return { N, vf, ve, vo, vper };
+}
+function vIndex(lv, r, c) {
+  const V = S.vg;
+  if (!V || r < 0 || r > V.N || c < V.vf[r] || c >= V.ve[r]) return -1;
+  return (lv | 0) * V.vper + V.vo[r] + (c - V.vf[r]);
 }
 
 function pickCell(px, py) {
@@ -648,6 +713,33 @@ function passabilityMap(level) {
   return blocked;
 }
 
+/* ---- rock walls, grid and elevation overlays ---- */
+function diamondPath(cx, cy, d) {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - d / 2); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d / 2); ctx.lineTo(cx - d, cy);
+  ctx.closePath();
+}
+// Rock (the original rock tool's cave / stone wall): an opaque dark cell; the rock transition marks
+// the wall's border against open ground with a lighter rim.
+function drawRockOverlay(bx, by, d, t) {
+  const cx = bx + d, cy = by + d / 2;
+  diamondPath(cx, cy, d);
+  ctx.fillStyle = t.rock === 2 ? 'rgba(58,52,45,0.96)' : 'rgba(7,6,10,0.96)';
+  ctx.fill();
+  if (t.rockTransition) {
+    ctx.strokeStyle = t.rock === 2 ? 'rgba(196,174,140,0.8)' : 'rgba(148,138,170,0.8)';
+    ctx.lineWidth = Math.max(1.2, d * 0.085);
+    diamondPath(cx, cy, d * 0.84);
+    ctx.stroke();
+  }
+}
+function drawGridOverlay(bx, by, d) {
+  ctx.strokeStyle = 'rgba(255,255,255,0.17)';
+  ctx.lineWidth = 1;
+  diamondPath(bx + d, by + d / 2, d);
+  ctx.stroke();
+}
+
 function render() {
   const W = stage.clientWidth, H = stage.clientHeight;
   const dpr = window.devicePixelRatio || 1;
@@ -659,6 +751,16 @@ function render() {
   if (!S.doc || !S.G) return;
   const doc = S.doc, G = S.G, d = S.d, ox = S.ox, oy = S.oy, lv = S.level;
   const base = lv * G.per;
+  // elevation overlay ("高度" button or while the elevation tool is active): tint each cell by the
+  // mean height of its four corners and (when zoomed in) print that height
+  const showH = !!(S.view.heights && S.vg);
+  let hmn = 0, hmx = 0;
+  if (showH) {
+    const H = doc.heights, baseV = lv * S.vg.vper;
+    hmn = 255; hmx = 0;
+    for (let i = 0; i < S.vg.vper; i++) { const v = H[baseV + i]; if (v < hmn) hmn = v; if (v > hmx) hmx = v; }
+    if (hmx - hmn < 8) { hmn -= 8; hmx += 8; }
+  }
   // tiles (2:1: cell (x,y) top corner at ox+(y-x)*d, oy+(x+y)*d/2; a tile is 2d wide, d tall)
   const ux0 = -ox / d - 3, ux1 = (W - ox) / d + 3;
   const vy0 = -oy * 2 / d - 3, vy1 = (H - oy) * 2 / d + 3;
@@ -687,6 +789,39 @@ function render() {
         ctx.imageSmoothingEnabled = true;
       } else {
         drawFlatTile(bx, by, d, t);
+      }
+      if (t.rock) drawRockOverlay(bx, by, d, t);
+      if (S.view.grid) drawGridOverlay(bx, by, d);
+    }
+  }
+  if (showH) {
+    const H = doc.heights;
+    const vh = (r, c) => { const vi = vIndex(lv, r, c); return vi < 0 ? 0 : H[vi]; };
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let x = 0; x < G.N; x++) {
+      const f = G.first[x], e = G.end[x];
+      if (e <= f) continue;
+      const y0 = Math.max(f, Math.ceil(x + ux0), Math.ceil(vy0 - x));
+      const y1 = Math.min(e - 1, Math.floor(x + ux1), Math.floor(vy1 - x));
+      if (y0 > y1) continue;
+      for (let y = y0; y <= y1; y++) {
+        const avg = (vh(x, y) + vh(x, y + 1) + vh(x + 1, y + 1) + vh(x + 1, y)) / 4;
+        const fr = clamp((avg - hmn) / Math.max(1, hmx - hmn), 0, 1);
+        const bx = ox + (y - x) * d, by = oy + (x + y) * d / 2;
+        const a = Math.abs(fr - 0.5) * 2;
+        if (a > 0.02) {
+          ctx.fillStyle = fr >= 0.5 ? `rgba(255,246,220,${(a * 0.55).toFixed(3)})` : `rgba(0,4,18,${(a * 0.62).toFixed(3)})`;
+          diamondPath(bx + d, by + d / 2, d);
+          ctx.fill();
+        }
+        if (d >= 22) {
+          const fs = Math.round(Math.max(9, Math.min(15, d * 0.3)));
+          ctx.font = `600 ${fs}px system-ui, sans-serif`;
+          ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+          ctx.strokeText(String(Math.round(avg)), bx + d, by + d / 2);
+          ctx.fillStyle = '#fff';
+          ctx.fillText(String(Math.round(avg)), bx + d, by + d / 2);
+        }
       }
     }
   }
@@ -817,6 +952,14 @@ function pushTileUndo(cells) {
   syncUndoUI();
 }
 
+function pushHeightUndo(cells) {
+  if (!cells.length) return;
+  S.undo.push({ type: 'heights', cells });
+  if (S.undo.length > 60) S.undo.shift();
+  S.redo.length = 0;
+  syncUndoUI();
+}
+
 function undo() {
   if (!S.doc || !S.undo.length) return;
   const e = S.undo.pop();
@@ -826,6 +969,9 @@ function undo() {
     e.snap = cur;
     S.redo.push(e);
     S.sel = null; S.moving = false;
+  } else if (e.type === 'heights') {
+    for (const c of e.cells) S.doc.heights[c.i] = c.b;
+    S.redo.push(e);
   } else {
     for (const c of e.cells) S.doc.tiles[c.i] = tileClone(c.b);
     S.redo.push(e);
@@ -842,6 +988,9 @@ function redo() {
     e.snap = cur;
     S.undo.push(e);
     S.sel = null; S.moving = false;
+  } else if (e.type === 'heights') {
+    for (const c of e.cells) S.doc.heights[c.i] = c.a;
+    S.undo.push(e);
   } else {
     for (const c of e.cells) S.doc.tiles[c.i] = tileClone(c.a);
     S.undo.push(e);
@@ -916,31 +1065,147 @@ function selectObj(o) {
   updateSelPanel(); requestRender();
 }
 
-function applyTerrainBrush(t) {
-  const b = S.terrain;
-  t.terrain = b.terrain; t.subtype = b.subtype; t.road = b.road;
-  t.transitions = []; t.roadTransitions = [];
+/* ---- brushes: terrain, road, rock, obstacles, elevation ---- */
+
+// Cells a brush at `cell` touches, clipped to the map.
+function brushCells(cell) {
+  const r = Math.floor(S.brush / 2), out = [];
+  for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+    const x = cell.x + dx, y = cell.y + dy;
+    if (tileAt(x, y, S.level) >= 0) out.push([x, y]);
+  }
+  return out;
+}
+
+function tileSig(t) {
+  return t.terrain + '/' + t.subtype + '/' + t.road + '/' + t.rock + '/' + t.rockTransition + '/' + t.visibility + '|'
+    + t.transitions.map((q) => q.join(',')).join(';') + '|' + t.roadTransitions.map((q) => q.join(',')).join(';');
+}
+
+// Snapshot every tile in `cells` before the stroke touches it (first time only), so the whole
+// stroke can be undone.  Returns the records.
+function snapshotTiles(st, cells) {
+  const out = [];
+  for (const [x, y] of cells) {
+    const i = tileAt(x, y, S.level);
+    if (i < 0) continue;
+    let rec = st.cells.get(i);
+    if (!rec) { rec = { i, b: tileClone(S.doc.tiles[i]), a: null }; st.cells.set(i, rec); }
+    out.push(rec);
+  }
+  return out;
+}
+
+// 地形: set terrain + subtype on the brush cells, then blend the shore/edge transitions of those
+// cells and their 8 neighbours by the original editor's rules (js/transitions.js).
+function brushTerrain(cell) {
+  const st = S.stroke, b = S.terrain;
+  const touched = brushCells(cell);
+  const region = regionAround(touched, 1);
+  const recs = snapshotTiles(st, region);
+  for (const [x, y] of touched) {
+    const t = S.doc.tiles[tileAt(x, y, S.level)];
+    t.terrain = b.terrain; t.subtype = b.subtype;
+  }
+  recomputeTerrain(S.doc, S.G, S.level, region);
+  for (const rec of recs) rec.a = tileClone(S.doc.tiles[rec.i]);
+}
+
+// 道路: set the road kind and reconnect road transitions around the brush cells.
+function brushRoad(cell) {
+  const st = S.stroke, road = S.terrain.road;
+  const touched = brushCells(cell);
+  const region = regionAround(touched, 1);
+  const recs = snapshotTiles(st, region);
+  for (const [x, y] of touched) S.doc.tiles[tileAt(x, y, S.level)].road = road;
+  recomputeRoads(S.doc, S.G, S.level, region);
+  for (const rec of recs) rec.a = tileClone(S.doc.tiles[rec.i]);
+}
+
+// 岩石: the rock tool.  rock 1 = cave wall, 2 = stone wall, 0 clears; rockTransition marks walls
+// next to open ground / the other wall style (recomputed in the neighbourhood).
+function brushRock(cell) {
+  const st = S.stroke, val = S.rockVal;
+  const touched = brushCells(cell);
+  const region = regionAround(touched, 1);
+  const recs = snapshotTiles(st, region);
+  for (const [x, y] of touched) S.doc.tiles[tileAt(x, y, S.level)].rock = val;
+  recomputeRocks(S.doc, S.G, S.level, region);
+  for (const rec of recs) rec.a = tileClone(S.doc.tiles[rec.i]);
+}
+
+// 障碍: the forest / mountain / other-object brush.  Each new cell rolls the density; on success a
+// random variant of the chosen family is placed, unless the cell already has an object, is a
+// rock wall or is water/lava/river.
+function brushObstacle(cell) {
+  const st = S.stroke;
+  const fam = OBST.byName.get(S.obstFamily) || OBST.families[0];
+  if (!fam || !fam.items.length) return;
+  const r = Math.floor(S.brush / 2), lv = S.level, objs = S.doc.objects, roll = S.obstAmount / 100;
+  for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+    const x = cell.x + dx, y = cell.y + dy;
+    const i = tileAt(x, y, lv);
+    if (i < 0) continue;
+    const t = S.doc.tiles[i];
+    if (TERRAIN_BLOCKED[t.terrain] || t.rock) continue;
+    const key = (x << 9) | y;
+    if (st.visited.has(key)) continue;
+    st.visited.add(key);
+    if (Math.random() > roll) continue;
+    if (objs.some((o) => o.level === lv && o.x === x && o.y === y)) continue;
+    const it = fam.items[(Math.random() * fam.items.length) | 0];
+    const o = makeObject(it.template, x, y, lv);
+    if (o.ownerAt != null) { setOwner(o, 6); o.owner = 6; }
+    objs.push(o);
+    st.placed++;
+  }
+}
+
+// 高地: raise or lower the four corner heights of every brush cell by ±8, clamped to 0..255 and to
+// at most 16 below / above each adjacent corner (the game's own height constraint).
+function brushElevation(cell) {
+  const st = S.stroke, H = S.doc.heights, lv = S.level, delta = S.elevDir * ELEV_STEP;
+  const r = Math.floor(S.brush / 2);
+  const seen = new Set();
+  const apply = (vr, vc) => {
+    const vi = vIndex(lv, vr, vc);
+    if (vi < 0 || seen.has(vi)) return;
+    seen.add(vi);
+    let lim = delta > 0 ? 255 : 0;
+    for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const ni = vIndex(lv, vr + dr, vc + dc);
+      if (ni < 0) continue;
+      if (delta > 0) lim = Math.min(lim, H[ni] + ELEV_MAX_DELTA);
+      else lim = Math.max(lim, H[ni] - ELEV_MAX_DELTA);
+    }
+    const old = H[vi];
+    const v = delta > 0 ? Math.min(old + delta, lim) : Math.max(old + delta, lim);
+    if (v === old) return;
+    let rec = st.verts.get(vi);
+    if (!rec) { rec = { i: vi, b: old, a: v }; st.verts.set(vi, rec); } else rec.a = v;
+    H[vi] = v;
+  };
+  for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+    const x = cell.x + dx, y = cell.y + dy;
+    if (tileAt(x, y, lv) < 0) continue;
+    apply(x, y); apply(x, y + 1); apply(x + 1, y + 1); apply(x + 1, y);
+  }
 }
 
 function strokeCell(cell) {
   const st = S.stroke;
   if (!st || st.kind === 'erase') return;
-  const G = S.G, r = Math.floor(S.brush / 2);
-  for (let dx = -r; dx <= r; dx++) {
-    for (let dy = -r; dy <= r; dy++) {
-      const x = cell.x + dx, y = cell.y + dy;
-      const i = tileAt(x, y, S.level);
-      if (i < 0) continue;
-      const t = S.doc.tiles[i];
-      if (!t) continue;
-      const before = tileClone(t);
-      applyTerrainBrush(t);
-      if (sameTerrain(before, t)) continue;
-      let rec = st.cells.get(i);
-      if (!rec) { rec = { i, b: before, a: null }; st.cells.set(i, rec); }
-      rec.a = tileClone(t);
-    }
+  const key = (cell.x << 9) | cell.y;
+  if (st.kind === 'obstacle') { brushObstacle(cell); return; }
+  if (st.kind === 'elevation') {
+    if (st.visited.has(key)) return;
+    st.visited.add(key);
+    brushElevation(cell);
+    return;
   }
+  if (st.kind === 'terrain') brushTerrain(cell);
+  else if (st.kind === 'road') brushRoad(cell);
+  else if (st.kind === 'rock') brushRock(cell);
 }
 
 function strokeErase(cell) {
@@ -977,8 +1242,12 @@ function strokeAt(cell, first) {
 }
 
 function beginStroke(pos) {
-  const kind = S.mode === 'erase' ? 'erase' : 'terrain';
-  S.stroke = { kind, cells: new Map(), changed: false, lastCell: null, before: kind === 'erase' ? snapObjects() : null };
+  const kind = S.mode === 'erase' ? 'erase' : S.mode === 'road' ? 'road' : S.mode === 'rock' ? 'rock'
+    : S.mode === 'obstacle' ? 'obstacle' : S.mode === 'elevation' ? 'elevation' : 'terrain';
+  S.stroke = {
+    kind, cells: new Map(), verts: new Map(), visited: new Set(), placed: 0, changed: false, lastCell: null,
+    before: (kind === 'erase' || kind === 'obstacle') ? snapObjects() : null,
+  };
   const cell = pickCell(pos.x, pos.y);
   if (cell) { strokeAt(cell, true); S.stroke.lastCell = cell; }
 }
@@ -1004,8 +1273,17 @@ function endStroke() {
       markDirty(); updateEraseCount(); updateSelPanel();
       if (S.sel && S.doc.objects.indexOf(S.sel) < 0) S.sel = null;
     }
+  } else if (st.kind === 'obstacle') {
+    if (st.placed) { pushObjUndo(st.before); markDirty(); updateEraseCount(); }
+  } else if (st.kind === 'elevation') {
+    const cells = [...st.verts.values()];
+    if (cells.length) { pushHeightUndo(cells); markDirty(); }
   } else {
-    const cells = [...st.cells.values()];
+    const cells = [];
+    for (const rec of st.cells.values()) {
+      if (!rec.a) rec.a = tileClone(S.doc.tiles[rec.i]);
+      if (tileSig(rec.b) !== tileSig(rec.a)) cells.push(rec);
+    }
     if (cells.length) { pushTileUndo(cells); markDirty(); }
   }
   requestRender();
@@ -1022,7 +1300,7 @@ function onDown(e) {
   ptrs.set(e.pointerId, pos);
   if (ptrs.size === 1) {
     drag = { startX: pos.x, startY: pos.y, ox: S.ox, oy: S.oy, moved: false, mode: null };
-    if (S.mode === 'terrain' || S.mode === 'erase') {
+    if (PAINT_MODES[S.mode]) {
       drag.mode = 'paint';
       beginStroke(pos);
     }
@@ -1344,24 +1622,60 @@ function updateSelPanel() {
   box.innerHTML = html;
 }
 
-/* ---------- terrain panel ---------- */
+/* ---------- terrain / road / rock / obstacle / elevation panels ---------- */
+
+function buildBrushGrids() {
+  document.querySelectorAll('.brush-grid').forEach((el) => {
+    el.innerHTML = [1, 3, 5].map((n) => `<button class="btn small" data-brush="${n}">${n === 1 ? '单格' : n + '×' + n}</button>`).join('');
+  });
+}
 
 function buildTerrainUI() {
   const tg = $('terrain-grid');
   tg.innerHTML = TC.TERRAIN_NAMES.map((name, i) =>
     `<button class="tbtn" data-t="terrain" data-idx="${i}"><span class="sw" style="background:${TERRAIN_CSS[i]}"></span><span>${esc(TC.TERRAIN_LABELS[i] || name)}</span></button>`).join('');
-  const rg = $('road-grid');
-  rg.innerHTML = TC.ROAD_NAMES.map((name, i) =>
+  const roadHtml = TC.ROAD_NAMES.map((name, i) =>
     `<button class="tbtn" data-t="road" data-idx="${i}"><span>${esc(TC.ROAD_LABELS[i] || name)}</span></button>`).join('');
-  const bg = $('brush-grid');
-  bg.innerHTML = [1, 3, 5].map((n) => `<button class="btn small" data-brush="${n}">${n === 1 ? '单格' : n + '×' + n}</button>`).join('');
+  $('road-grid').innerHTML = roadHtml;
+  $('road-grid2').innerHTML = roadHtml;
+  $('rock-grid').innerHTML = ROCK_OPTIONS.map((o) =>
+    `<button class="btn rock-btn" data-rock="${o.v}">${o.css ? `<span class="sw" style="background:${o.css};border-color:#666"></span>` : ''}${esc(o.name)}</button>`).join('');
+  const sel = $('obst-family');
+  let html = '', lastP = '';
+  for (const f of OBST.families) {
+    const p = f.name.split('.')[0];
+    if (p !== lastP) {
+      if (lastP) html += '</optgroup>';
+      html += `<optgroup label="${esc(OBST_PREFIX_LABEL[p] || p)}">`;
+      lastP = p;
+    }
+    html += `<option value="${esc(f.name)}">${esc(f.label)}（${f.items.length} 种）</option>`;
+  }
+  if (lastP) html += '</optgroup>';
+  sel.innerHTML = html;
+  if (!OBST.byName.has(S.obstFamily) && OBST.families.length) S.obstFamily = OBST.families[0].name;
+  $('obst-amount').innerHTML = [15, 35, 60, 100].map((n) =>
+    `<button class="btn small" data-amt="${n}">${n === 15 ? '稀疏 15%' : n === 35 ? '一般 35%' : n === 60 ? '茂密 60%' : '铺满 100%'}</button>`).join('');
+  $('elev-grid').innerHTML = `<button class="btn" data-elev="1">▲ 升高</button><button class="btn" data-elev="-1">▼ 降低</button>`;
+  buildBrushGrids();
   syncTerrainUI();
 }
 
 function syncTerrainUI() {
   document.querySelectorAll('#terrain-grid .tbtn').forEach((b) => b.classList.toggle('active', +b.dataset.idx === S.terrain.terrain));
-  document.querySelectorAll('#road-grid .tbtn').forEach((b) => b.classList.toggle('active', +b.dataset.idx === S.terrain.road));
-  document.querySelectorAll('#brush-grid .btn').forEach((b) => b.classList.toggle('gold', +b.dataset.brush === S.brush));
+  document.querySelectorAll('#road-grid .tbtn, #road-grid2 .tbtn').forEach((b) => b.classList.toggle('active', +b.dataset.idx === S.terrain.road));
+  document.querySelectorAll('.brush-grid .btn').forEach((b) => b.classList.toggle('gold', +b.dataset.brush === S.brush));
+  document.querySelectorAll('#rock-grid .btn').forEach((b) => b.classList.toggle('gold', +b.dataset.rock === S.rockVal));
+  const sel = $('obst-family');
+  if (sel) sel.value = S.obstFamily;
+  document.querySelectorAll('#obst-amount .btn').forEach((b) => b.classList.toggle('gold', +b.dataset.amt === S.obstAmount));
+  document.querySelectorAll('#elev-grid .btn').forEach((b) => b.classList.toggle('gold', +b.dataset.elev === S.elevDir));
+}
+
+function syncViewUI() {
+  const g = $('btn-grid'), h = $('btn-heights');
+  if (g) g.classList.toggle('active', !!S.view.grid);
+  if (h) h.classList.toggle('active', !!S.view.heights);
 }
 
 /* ================================================================ palette UI */
@@ -1444,7 +1758,7 @@ function renderPlaceOwners() {
 
 function setDoc(doc, opts) {
   opts = opts || {};
-  S.doc = doc; S.G = mapGeom(doc);
+  S.doc = doc; S.G = mapGeom(doc); S.vg = vertexGeom(doc);
   S.path = opts.path || null; S.saveName = opts.saveName || ''; S.builtin = !!opts.builtin;
   S.dirty = !!opts.dirty;
   S.sel = null; S.moving = false; S.level = 0; S.undo = []; S.redo = [];
@@ -1730,9 +2044,10 @@ function setMode(mode) {
   S.mode = mode;
   S.moving = false;
   document.querySelectorAll('#modes .mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  for (const m of ['select', 'terrain', 'object', 'erase']) $('panel-' + m).classList.toggle('hidden', m !== mode);
+  for (const m of ['select', 'terrain', 'road', 'rock', 'obstacle', 'elevation', 'object', 'erase']) $('panel-' + m).classList.toggle('hidden', m !== mode);
   if (mode === 'select') updateSelPanel();
   if (mode === 'erase') updateEraseCount();
+  if (mode === 'elevation' && !S.view.heights) { S.view.heights = true; syncViewUI(); }
   requestRender();
 }
 
@@ -1793,6 +2108,93 @@ function bindZoomBar() {
   syncZoomUI();
 }
 
+/* ---------- top menu bar: 文件 / 编辑 / 查看 / 工具 / 帮助 (the original editor's menus) ---------- */
+
+function closeMenus() {
+  document.querySelectorAll('#menubar .menu.open').forEach((m) => m.classList.remove('open'));
+}
+
+// Refresh check marks / disabled state from S each time a menu opens (and after navigation).
+function syncMenus() {
+  for (const b of document.querySelectorAll('#menubar .mi[data-mode]')) b.classList.toggle('active', b.dataset.mode === S.mode);
+  const set = (id, on) => { const el = $(id); if (el) el.classList.toggle('active', !!on); };
+  set('btn-grid', S.view.grid); set('btn-heights', S.view.heights); set('btn-pass', S.pass);
+  const u = $('btn-undo'), r = $('btn-redo'), d = $('btn-del');
+  if (u) u.disabled = !S.undo.length;
+  if (r) r.disabled = !S.redo.length;
+  if (d) d.disabled = !S.sel;
+  const lvl = $('mi-level');
+  if (lvl) {
+    const two = !!(S.doc && S.doc.rules.levels > 1);
+    lvl.disabled = !two;
+    const t = lvl.lastChild;
+    if (t && t.nodeType === 3) t.textContent = S.level === 0 ? '切换到地下层' : '切换到地面层';
+  }
+}
+
+function helpDialog() {
+  showDialog(`
+    <div class="dlg-head"><h3>工具与操作说明</h3><button class="dlg-x" data-close>✕</button></div>
+    <div class="dlg-body">
+      <div class="form-note"><b>工具</b>（左侧栏，或顶部「工具」菜单；对应原版编辑器工具箱）</div>
+      <div class="form-note"><b>选择工具</b>：轻点地图上的对象查看与修改（归属、移动、删除、更换英雄/兵种、内容字节）；点空地取消选择。</div>
+      <div class="form-note"><b>地形工具</b>：选地形与笔刷大小，轻点或拖动绘制；岸边与不同地形的交界按原版规则自动生成过渡。</div>
+      <div class="form-note"><b>道路工具</b>：砂石路 / 土路 / 碎石路等；相邻道路自动衔接转角与路面，路边地面自动接驳路缘；选「无」擦掉道路。</div>
+      <div class="form-note"><b>岩石工具</b>：岩壁（洞窟）/ 石壁（石质）铺成不可通行的黑色岩壁、洞穴，与空地交界自动带岩石过渡；「清除岩石」恢复为普通地面。</div>
+      <div class="form-note"><b>森林 / 山脉工具</b>（障碍）：按类别（树木、山脉、岩石、灌木、花卉、倒木、树桩、蘑菇等）与密度随机放置；已占用的格子、水面、熔岩、河道与岩壁会跳过。轻点或拖动。</div>
+      <div class="form-note"><b>高地工具</b>：升高 / 降低（每格 ±8）；相邻角点高差自动限制在 16 以内；画布用明暗与高度数字显示起伏。</div>
+      <div class="form-note"><b>对象工具</b>：原版对象调色板（冒险物体 / 宝物 / 角色 / 装饰物；阴云密布 / 战风），选类别后点条目放到地图上；可切换归属。</div>
+      <div class="form-note"><b>擦除工具</b>：移除格子上的对象（从上往下），不改地形。</div>
+      <div class="form-note"><b>地图操作</b>：单指拖动平移、双指缩放；底部缩放条 50%–400%，「回到 100%」恢复全图适应窗口。「查看」菜单可开关网格线、通行测试（红色＝英雄步行不能进入）与高度图，切换地面 / 地下层。</div>
+      <div class="form-note"><b>文件</b>：「保存 / 另存为」写入固定文件夹「My Maps」（游戏「新游戏 → 剧本 → 我的地图」里可见）；「▶ 测试地图」保存后自动回到游戏加载开局试玩。</div>
+    </div>
+    <div class="dlg-foot"><button class="btn gold" data-close>知道了</button></div>`);
+}
+
+function aboutDialog() {
+  showDialog(`
+    <div class="dlg-head"><h3>关于地图编辑器</h3><button class="dlg-x" data-close>✕</button></div>
+    <div class="dlg-body">
+      <div class="form-note">ReHoMM4 应用内地图编辑器：用 HTML Canvas 重做的《英雄无敌 IV》剧本编辑工具，在游戏内打开，与游戏共用地图文件夹。</div>
+      <div class="form-note">素材与规则来自原版：地形 / 道路 / 河流 / 悬崖元图块与 2358 个冒险地图精灵切自游戏 <code>.h4r</code>；对象分类取自原版编辑器调色板 <code>.aop</code>；313 位英雄、74 种怪物的原版头像、图标与地图动画取自 <code>text.h4r</code> 与图集；地形、道路、岩石的过渡按原版过渡表生成。</div>
+      <div class="form-note">只支持单张剧本（<code>.h4c</code>）；多图战役文件会提示不支持。菜单与工具分类参考原版 Windows 战役编辑器：文件 / 编辑 / 查看 / 工具 / 帮助。</div>
+    </div>
+    <div class="dlg-foot"><button class="btn gold" data-close>好</button></div>`);
+}
+
+function initMenus() {
+  const bar = $('menubar');
+  if (!bar) return;
+  bar.addEventListener('click', (e) => {
+    const mb = e.target.closest('.mb');
+    if (mb) {
+      const menu = mb.parentElement, was = menu.classList.contains('open');
+      closeMenus();
+      if (!was) { syncMenus(); menu.classList.add('open'); }
+      return;
+    }
+    const mi = e.target.closest('.mi');
+    if (!mi) return;
+    closeMenus();
+    if (mi.dataset.mode) { setMode(mi.dataset.mode); return; }
+    if (mi.id === 'btn-del') { deleteSelected(); return; }
+    if (mi.id === 'btn-props') { propsDialog(); return; }
+    if (mi.id === 'mi-level') {
+      if (S.doc && S.doc.rules.levels > 1) {
+        const nb = document.querySelector(`#level-bar [data-level="${1 - S.level}"]`);
+        if (nb) nb.click();
+      }
+      return;
+    }
+    if (mi.id === 'mi-zoom100') { fitView(); requestRender(); toast('缩放已回到 100%'); return; }
+    if (mi.id === 'mi-help') { helpDialog(); return; }
+    if (mi.id === 'mi-about') { aboutDialog(); return; }
+    // The other items are the original buttons (#btn-new, #btn-open, ...): their own listeners run.
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('#menubar')) closeMenus(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+}
+
 function bindEvents() {
   // top bar
   $('btn-open').addEventListener('click', openMapDialog);
@@ -1809,6 +2211,14 @@ function bindEvents() {
   });
   $('btn-undo').addEventListener('click', undo);
   $('btn-redo').addEventListener('click', redo);
+  $('btn-grid').addEventListener('click', () => {
+    S.view.grid = !S.view.grid; syncViewUI(); requestRender();
+    toast(S.view.grid ? '已显示网格线' : '已隐藏网格线');
+  });
+  $('btn-heights').addEventListener('click', () => {
+    S.view.heights = !S.view.heights; syncViewUI(); requestRender();
+    toast(S.view.heights ? '已显示高度图（明暗 + 高度数字）。进入“高地”工具时也会自动显示' : '已隐藏高度图');
+  });
   $('btn-exit').addEventListener('click', () => {
     const leave = async () => {
       if (HAS_BRIDGE) { try { await bridgeCall('exit'); } catch (e) { toast('退出失败：' + e.message, true); } }
@@ -1818,6 +2228,8 @@ function bindEvents() {
       confirmDialog('退出编辑器？', '当前地图有未保存的修改，退出后这些修改会丢失。', '仍然退出', leave, true);
     } else leave();
   });
+
+  initMenus();
 
   // modes
   document.querySelectorAll('#modes .mode').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
@@ -1894,11 +2306,41 @@ function bindEvents() {
     S.terrain.road = +b.dataset.idx;
     syncTerrainUI();
   });
-  $('brush-grid').addEventListener('click', (e) => {
+  document.querySelectorAll('.brush-grid').forEach((el) => el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-brush]');
     if (!b) return;
     S.brush = +b.dataset.brush;
     syncTerrainUI();
+  }));
+  // road / rock / obstacle / elevation panels (original editor tools)
+  $('road-grid2').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-idx]');
+    if (!b) return;
+    S.terrain.road = +b.dataset.idx;
+    syncTerrainUI();
+  });
+  $('rock-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rock]');
+    if (!b) return;
+    S.rockVal = +b.dataset.rock;
+    syncTerrainUI();
+  });
+  $('obst-family').addEventListener('change', (e) => {
+    S.obstFamily = e.target.value;
+    syncTerrainUI();
+  });
+  $('obst-amount').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-amt]');
+    if (!b) return;
+    S.obstAmount = +b.dataset.amt;
+    syncTerrainUI();
+  });
+  $('elev-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-elev]');
+    if (!b) return;
+    S.elevDir = +b.dataset.elev;
+    syncTerrainUI();
+    toast(S.elevDir > 0 ? '高地工具：升高（每格 +8）' : '高地工具：降低（每格 -8）');
   });
 
   // palette: the original editor's tree (metagroup chips -> group chips -> objects), or search
@@ -1979,16 +2421,19 @@ function bindEvents() {
 // Dev/test hook: lets the automated UI smoke test inspect state without reaching into the closure.
 window.__h4editor = { S, fitView, requestRender, TOKEN: 'H4EDITOR', PAL_PAGE, setZoomPct, zoomPct, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP,
   paletteItems, currentPalGroup, PAL_TREE, ALL_ITEMS, HERO_ITEMS, CREATURE_ITEMS, parseStacks, passabilityMap, heroFields, isHeroArmy,
-  act: ACT, pal: PAL, pass: PASS };
+  act: ACT, pal: PAL, pass: PASS, OBST, ROCK_OPTIONS, tileSig, vIndex, brushCells,
+  regionAround, recomputeTerrain, recomputeRoads, recomputeRocks, rockTransitionAt,
+  TRANSITION_CODES, TRANSITION_INDEX };
 
 function init() {
   buildPalette();
+  buildObstacleFamilies();
   buildTerrainUI();
   renderPlaceOwners();
   renderPicked();
   renderPalette();
   bindEvents();
-  updateTitle(); updateEmpty(); updateSelPanel(); updateEraseCount(); syncUndoUI();
+  updateTitle(); updateEmpty(); updateSelPanel(); updateEraseCount(); syncUndoUI(); syncViewUI();
   requestRender();
 }
 

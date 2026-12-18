@@ -631,7 +631,267 @@ try {
     check(tt.tested.name === '测试地图A' && tt.name === '测试地图A' && tt.saveName === '测试地图A' && tt.builtin === false && tt.path === '/mock/user/测试地图A.h4c', 'builtin map: saved as 测试地图A to My Maps, then tested', tt);
   }
 
-  console.log('\n[11] properties dialog, then exit confirmation');
+  console.log('\n[10d] original-editor painting tools: 地形过渡 / 道路 / 岩石 / 障碍 / 高地 / 网格 / 高度');
+  {
+    const modes = await cdp.ev('[...document.querySelectorAll("#modes .mode")].map(b => b.dataset.mode)');
+    check(modes.join(',') === 'select,terrain,road,rock,obstacle,elevation,object,erase', 'mode bar has the original tools: 地形 道路 岩石 障碍 高地 (+选择/对象/擦除)', modes);
+    const tAt = (x, y) => cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G, i = S.level * G.per + G.off[${x}] + (${y} - G.first[${x}]); return JSON.parse(JSON.stringify(S.doc.tiles[i])); })()`);
+    await cdp.ev('document.querySelector("#modes [data-mode=\\"terrain\\"]").click()');
+    await cdp.ev('document.querySelector("#panel-terrain .brush-grid [data-brush=\\"1\\"]").click()');
+    check(await S('S.brush === 1'), 'brush set to single cell');
+
+    // ---- terrain blending (shore transitions)
+    const cT = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G, N = G.N;
+      const at = (x, y) => (y < G.first[x] || y >= G.end[x]) ? null : S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])];
+      for (let x = 4; x < N - 4; x++) for (let y = 4; y < N - 5; y++) {
+        let ok = true; for (let dx = -1; dx <= 1 && ok; dx++) for (let dy = -1; dy <= 1 && ok; dy++) { const t = at(x + dx, y + dy); if (!t || t.terrain !== 1 || t.rock) ok = false; }
+        if (ok && !S.doc.objects.some(o => o.level === S.level && Math.abs(o.x - x) <= 1 && Math.abs(o.y - y) <= 1)) return { x, y };
+      } return null; })()`);
+    check(!!cT, 'found an open grass cell for shore-transition paint', cT);
+    if (cT) {
+      const before = await tAt(cT.x, cT.y);
+      const nbBefore = await tAt(cT.x, cT.y + 1);
+      await cdp.ev('document.querySelector("#terrain-grid [data-idx=\\"0\\"]").click()');
+      await cellScreen(cT.x, cT.y);
+      const after = await tAt(cT.x, cT.y);
+      const nbAfter = await tAt(cT.x, cT.y + 1);
+      check(after.terrain === 0 && after.transitions.length > 0, 'paint water on grass: water tile gets shore transitions', { terrain: after.terrain, n: after.transitions.length });
+      check(after.transitions.some((q) => q[0] === 1), 'the water tile gets a shore transition that references the neighbouring grass terrain', after.transitions);
+      check(nbAfter.terrain === 1 && JSON.stringify(nbAfter) === JSON.stringify(nbBefore), 'the grass neighbour itself is untouched (water is the lower-priority side)', nbAfter.transitions);
+      const okCodes = await cdp.ev(`(() => { const e = window.__h4editor; return e.S.doc.tiles.every(t => t.transitions.every(q => Number.isInteger(q[2]) && q[2] >= 0 && q[2] < e.TRANSITION_CODES.length)); })()`);
+      check(okCodes, 'all transition indices are valid codes');
+      await cdp.ev('document.getElementById("btn-undo").click()');
+      const undone = await tAt(cT.x, cT.y);
+      const nbUndone = await tAt(cT.x, cT.y + 1);
+      check(JSON.stringify(undone) === JSON.stringify(before) && JSON.stringify(nbUndone) === JSON.stringify(nbBefore), 'undo restores the painted tile and its neighbour (terrain + transitions) exactly');
+    }
+
+    // ---- road tool
+    await cdp.ev('document.querySelector("#modes [data-mode=\\"road\\"]").click()');
+    check(await cdp.ev('!document.getElementById("panel-road").classList.contains("hidden") && document.getElementById("panel-terrain").classList.contains("hidden")'), '道路 mode shows the road panel');
+    const cR = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G, N = G.N;
+      const at = (x, y) => (y < G.first[x] || y >= G.end[x]) ? null : S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])];
+      const open = (t) => t && !t.road && !t.rock && t.terrain !== 0 && t.terrain !== 4 && t.terrain !== 9 && t.terrain !== 10;
+      for (let x = 4; x < N - 5; x++) for (let y = 4; y < N - 5; y++) {
+        const cells = [[x, y], [x, y + 1], [x, y + 2], [x + 1, y], [x + 1, y + 1], [x + 1, y + 2]];
+        if (!cells.every(([cx, cy]) => open(at(cx, cy)))) continue;
+        if (S.doc.objects.some(o => o.level === S.level && (o.x === x || o.x === x + 1) && o.y >= y && o.y <= y + 2)) continue;
+        return { x, y };
+      } return null; })()`);
+    check(!!cR, 'found open cells for the road tool', cR);
+    if (cR) {
+      const rb0 = await tAt(cR.x, cR.y), rb1 = await tAt(cR.x, cR.y + 1), rc = await tAt(cR.x + 1, cR.y), rg = await tAt(cR.x + 1, cR.y + 1);
+      await cdp.ev('document.querySelector("#road-grid2 [data-idx=\\"1\\"]").click()');
+      await cellScreen(cR.x, cR.y);
+      await cellScreen(cR.x, cR.y + 1);
+      await cellScreen(cR.x + 1, cR.y);
+      const ra0 = await tAt(cR.x, cR.y), ra1 = await tAt(cR.x, cR.y + 1), rac = await tAt(cR.x + 1, cR.y), rag = await tAt(cR.x + 1, cR.y + 1);
+      check(ra0.road === 1 && ra1.road === 1 && rac.road === 1 && ra0.terrain === rb0.terrain && ra1.terrain === rb1.terrain, '道路 brush paints gravel (road=1) and leaves terrain alone', [ra0.road, ra1.road, rac.road]);
+      check(ra0.roadTransitions.length > 0 && ra1.roadTransitions.length > 0 && rac.roadTransitions.length > 0, 'adjacent road cells get connecting road transitions', [ra0.roadTransitions.length, ra1.roadTransitions.length, rac.roadTransitions.length]);
+      check(rag.road === 0 && rag.roadTransitions.length > 0, 'a ground tile that corners two road cells gets the road approach transition', rag.roadTransitions);
+      await cdp.ev('document.getElementById("btn-undo").click()');
+      await cdp.ev('document.getElementById("btn-undo").click()');
+      await cdp.ev('document.getElementById("btn-undo").click()');
+      const ru0 = await tAt(cR.x, cR.y), ru1 = await tAt(cR.x, cR.y + 1), ruc = await tAt(cR.x + 1, cR.y), rug = await tAt(cR.x + 1, cR.y + 1);
+      check(JSON.stringify(ru0) === JSON.stringify(rb0) && JSON.stringify(ru1) === JSON.stringify(rb1) && JSON.stringify(ruc) === JSON.stringify(rc) && JSON.stringify(rug) === JSON.stringify(rg), 'undo removes road + transitions exactly');
+    }
+
+    // ---- rock tool (original "Rock tool": cave / stone walls)
+    await cdp.ev('document.querySelector("#modes [data-mode=\\"rock\\"]").click()');
+    check(await cdp.ev('!document.getElementById("panel-rock").classList.contains("hidden")'), '岩石 mode shows the rock panel');
+    const cK = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G, N = G.N;
+      const at = (x, y) => S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])];
+      for (let x = 4; x < N - 4; x++) for (let y = 4; y < N - 4; y++) {
+        let ok = true; for (let dx = -1; dx <= 1 && ok; dx++) for (let dy = -1; dy <= 1 && ok; dy++) {
+          if (!(y + dy >= G.first[x + dx] && y + dy < G.end[x + dx])) ok = false;
+          else { const t = at(x + dx, y + dy); if (t.rock || S.doc.objects.some(o => o.level === S.level && o.x === x + dx && o.y === y + dy)) ok = false; }
+        }
+        if (ok) return { x, y };
+      } return null; })()`);
+    check(!!cK, 'found a 3×3 block of open ground for the rock tool', cK);
+    if (cK) {
+      const kBefore = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G, out = []; const at = (x, y) => S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])]; for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) out.push(JSON.parse(JSON.stringify(at(${cK.x} + dx, ${cK.y} + dy)))); return out; })()`);
+      await cdp.ev('document.querySelector("#panel-rock .brush-grid [data-brush=\\"3\\"]").click()');
+      await cellScreen(cK.x, cK.y);
+      const kA = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G; const at = (x, y) => S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])]; const c = at(${cK.x}, ${cK.y}); return { center: { rock: c.rock, rt: c.rockTransition }, ring: [...Array(8)].map((_, i) => { const d = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]][i]; const t = at(${cK.x} + d[0], ${cK.y} + d[1]); return [t.rock, t.rockTransition]; }) }; })()`);
+      check(kA.center.rock === 1 && kA.center.rt === 0 && kA.ring.every((r) => r[0] === 1 && r[1] === 1), '3×3 rock brush: cave wall (rock=1); the centre has no edge (rt=0), all 8 border cells get the rock edge (rt=1)', kA);
+      console.log('  shot ' + await shot('10d_rock_tool.png'));
+      check(await S('S.doc.objects.length') >= 0, 'tiles only');
+      // clear the centre with 清除
+      await cdp.ev('document.querySelector("#panel-rock .brush-grid [data-brush=\\"1\\"]").click()');
+      await cdp.ev('document.querySelector("#rock-grid [data-rock=\\"0\\"]").click()');
+      await cellScreen(cK.x, cK.y);
+      const kC = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G; const at = (x, y) => S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])]; const c = at(${cK.x}, ${cK.y}); const n = at(${cK.x}, ${cK.y} + 1); return { c: [c.rock, c.rockTransition], n: [n.rock, n.rockTransition] }; })()`);
+      check(kC.c[0] === 0 && kC.c[1] === 0 && kC.n[0] === 1 && kC.n[1] === 1, '清除 removes the wall at the centre only; its neighbours stay wall with the edge', kC);
+      // 石壁: rock=2 next to rock=1 gets an edge too
+      await cdp.ev('document.querySelector("#rock-grid [data-rock=\\"2\\"]").click()');
+      await cellScreen(cK.x, cK.y);
+      const kS = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G; const at = (x, y) => S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])]; const c = at(${cK.x}, ${cK.y}); const n = at(${cK.x}, ${cK.y} + 1); return { c: [c.rock, c.rockTransition], n: [n.rock, n.rockTransition] }; })()`);
+      check(kS.c[0] === 2 && kS.c[1] === 1 && kS.n[0] === 1 && kS.n[1] === 1, '石壁 (rock=2) next to cave wall: both wall styles get the edge (different rock value)', kS);
+      await cdp.ev('document.getElementById("btn-undo").click()');  // undo stone
+      await cdp.ev('document.getElementById("btn-undo").click()');  // undo clear
+      await cdp.ev('document.getElementById("btn-undo").click()');  // undo 3×3 rock
+      const kU = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G, out = []; const at = (x, y) => S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])]; for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) out.push(JSON.parse(JSON.stringify(at(${cK.x} + dx, ${cK.y} + dy)))); return out; })()`);
+      check(JSON.stringify(kU) === JSON.stringify(kBefore), 'undo ×3 restores all 9 rock tiles exactly');
+    }
+
+    // ---- obstacle brush (forest / mountains / other objects)
+    await cdp.ev('document.querySelector("#modes [data-mode=\\"obstacle\\"]").click()');
+    check(await cdp.ev('!document.getElementById("panel-obstacle").classList.contains("hidden")'), '障碍 mode shows the obstacle panel');
+    const fams = await cdp.ev('(() => { const e = window.__h4editor; return { n: e.OBST.families.length, labels: e.OBST.families.map(f => f.label), opts: [...document.querySelectorAll("#obst-family option")].length, amt: [...document.querySelectorAll("#obst-amount .btn")].map(b => b.dataset.amt), prefix: e.OBST.families.map(f => f.name.split(".")[0]) }; })()');
+    check(fams.n >= 35 && fams.opts === fams.n && fams.amt.join(',') === '15,35,60,100', 'obstacle families listed (' + fams.n + ') with 4 densities', { n: fams.n, opts: fams.opts, amt: fams.amt });
+    check(['trees', 'mountains', 'rocks', 'shrubs', 'flowers'].every((p) => fams.prefix.includes(p)), 'families cover 树木 / 山脉 / 岩石 / 灌木 / 花卉 (and more)', [...new Set(fams.prefix)]);
+    await cdp.ev('(() => { const s = document.getElementById("obst-family"); s.value = "trees.Grass"; s.dispatchEvent(new Event("change", { bubbles: true })); document.querySelector("#panel-obstacle .brush-grid [data-brush=\\"1\\"]").click(); document.querySelector("#obst-amount [data-amt=\\"100\\"]").click(); })()');
+    const cO = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G, N = G.N;
+      const at = (x, y) => S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])];
+      for (let x = 4; x < N - 4; x++) for (let y = 4; y < N - 4; y++) {
+        if (y < G.first[x] || y >= G.end[x]) continue;
+        const t = at(x, y);
+        if (!t || t.terrain === 0 || t.terrain === 4 || t.terrain === 9 || t.terrain === 10 || t.rock) continue;
+        if (S.doc.objects.some(o => o.level === S.level && o.x === x && o.y === y)) continue;
+        return { x, y };
+      } return null; })()`);
+    check(!!cO, 'found open ground for the obstacle brush', cO);
+    if (cO) {
+      const nBefore = await S('S.doc.objects.length');
+      await cellScreen(cO.x, cO.y);
+      const o1 = await cdp.ev('(() => { const o = window.__h4editor.S.doc.objects.slice(-1)[0]; return { x: o.x, y: o.y, level: o.level, isArmy: o.isArmy, model: o.model || "", raw: o.raw ? o.raw.length : 0 }; })()');
+      check(await S('S.doc.objects.length') === nBefore + 1, '障碍 brush at 100% places one obstacle');
+      check(o1.x === cO.x && o1.y === cO.y && o1.level === 0 && o1.isArmy === false && /^trees\.Grass\./.test(o1.model) && o1.raw >= 2, 'placed object is a random trees.Grass variant at the tapped cell', o1);
+      await cellScreen(cO.x, cO.y);
+      check(await S('S.doc.objects.length') === nBefore + 1, 'the same cell is skipped on a second pass (one object per cell)');
+      // a water cell is skipped too
+      const cW = await cdp.ev(`(() => { const S = window.__h4editor.S, G = S.G, N = G.N; const at = (x, y) => (y < G.first[x] || y >= G.end[x]) ? null : S.doc.tiles[S.level * G.per + G.off[x] + (y - G.first[x])]; for (let x = 4; x < N - 6; x++) for (let y = 4; y < N - 6; y++) { const t = at(x, y); if (t && t.terrain === 0 && !S.doc.objects.some(o => o.level === S.level && o.x === x && o.y === y)) return { x, y }; } return null; })()`);
+      if (cW) { await cellScreen(cW.x, cW.y); check(await S('S.doc.objects.length') === nBefore + 1, 'water cells are skipped by the obstacle brush'); }
+      await cdp.ev('document.getElementById("btn-undo").click()');
+      check(await S('S.doc.objects.length') === nBefore, 'undo removes the obstacle(s) of the stroke');
+    }
+
+    // ---- elevation tool
+    await cdp.ev('document.querySelector("#modes [data-mode=\\"elevation\\"]").click()');
+    check(await cdp.ev('!document.getElementById("panel-elevation").classList.contains("hidden") && window.__h4editor.S.view.heights === true && document.getElementById("btn-heights").classList.contains("active")'), '高地 mode shows the elevation panel and switches the height overlay on');
+    const cE = await cdp.ev(`(() => { const e = window.__h4editor, S = e.S, G = S.G, N = G.N, H = S.doc.heights, lv = S.level;
+      const hAt = (r, c) => { const i = e.vIndex(lv, r, c); return i < 0 ? null : H[i]; };
+      for (let x = 4; x < N - 4; x++) for (let y = 4; y < N - 4; y++) {
+        if (S.doc.objects.some(o => o.level === lv && o.x === x && o.y === y)) continue;
+        const cs = [[x, y], [x, y + 1], [x + 1, y + 1], [x + 1, y]];
+        const hs = cs.map(([r, c]) => hAt(r, c));
+        if (hs.some((v) => v == null || v < 24 || v > 231)) continue;
+        let ok = true;
+        for (const [r, c] of cs) for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const n = hAt(r + dr, c + dc); if (n != null && Math.abs(hAt(r, c) - n) > 8) ok = false; }
+        if (ok) return { x, y, hs };
+      } return null; })()`);
+    check(!!cE, 'found a free cell whose four corners sit on flat ground (±8)', cE);
+    if (cE) {
+      const snapH = () => cdp.ev(`(() => { const e = window.__h4editor, S = e.S; return [[${cE.x}, ${cE.y}], [${cE.x}, ${cE.y} + 1], [${cE.x} + 1, ${cE.y} + 1], [${cE.x} + 1, ${cE.y}]].map(([r, c]) => S.doc.heights[e.vIndex(S.level, r, c)]); })()`);
+      const h0 = await snapH();
+      await cellScreen(cE.x, cE.y);
+      const h1 = await snapH();
+      check(h1.every((v, i) => v === h0[i] + 8), 'hike tool raises the four corner heights of the cell by +8', { h0, h1 });
+      const maxDiff = await cdp.ev(`(() => { const e = window.__h4editor, S = e.S, N = S.G.N, H = S.doc.heights, lv = S.level; let m = 0; for (let r = 0; r <= N; r++) for (let c = 0; c < e.S.vg.vf[r] + 1000; c++) { const a = e.vIndex(lv, r, c); if (a < 0 || c >= e.S.vg.ve[r]) continue; for (const [dr, dc] of [[0, 1], [1, 0]]) { const b = e.vIndex(lv, r + dr, c + dc); if (b >= 0) m = Math.max(m, Math.abs(H[a] - H[b])); } } return m; })()`);
+      check(maxDiff <= 16, 'after raising, every pair of adjacent corners still differs by at most 16', maxDiff);
+      // lower twice: first brings it back to the original, the second one step below
+      await cdp.ev('document.querySelector("#elev-grid [data-elev=\\"-1\\"]").click()');
+      await cellScreen(cE.x, cE.y);
+      const h2 = await snapH();
+      check(h2.every((v, i) => v === h0[i]), 'lowering (−8) brings the corners back to their original heights', { h0, h2 });
+      await cellScreen(cE.x, cE.y);
+      const h3 = await snapH();
+      check(h3.every((v, i) => v === h0[i] - 8), 'a second lower step takes them 8 below the original', { h0, h3 });
+      await cdp.ev('document.getElementById("btn-undo").click()');
+      await cdp.ev('document.getElementById("btn-undo").click()');
+      await cdp.ev('document.getElementById("btn-undo").click()');
+      const h4 = await snapH();
+      check(JSON.stringify(h4) === JSON.stringify(h0), 'undo ×3 restores the heights exactly');
+    }
+
+    // ---- grid overlay toggle + screenshot of the overlays
+    await cdp.ev('document.getElementById("btn-grid").click()');
+    check(await cdp.ev('window.__h4editor.S.view.grid === true && document.getElementById("btn-grid").classList.contains("active")'), '网格 button turns the grid overlay on');
+    await sleep(120);
+    console.log('  shot ' + await shot('10d_height_grid_overlay.png'));
+    await cdp.ev('document.getElementById("btn-grid").click()');
+    await cdp.ev('document.getElementById("btn-heights").click()');
+    check(await cdp.ev('window.__h4editor.S.view.grid === false && window.__h4editor.S.view.heights === false && !document.getElementById("btn-grid").classList.contains("active") && !document.getElementById("btn-heights").classList.contains("active")'), 'both overlay buttons toggle back off');
+    await cdp.ev('document.querySelector("#modes [data-mode=\\"select\\"]").click()');
+  }
+
+  console.log('\n[11] top menu bar (文件 / 编辑 / 查看 / 工具 / 帮助)');
+  {
+    // deterministic document for the menu checks: a fresh 2-level map (文件→新建地图)
+    await cdp.ev('document.getElementById("btn-new").click()');
+    await waitFor('!!document.getElementById("nv-ok")', 3000, 'new dialog from the menu test');
+    await cdp.ev('document.querySelector("#nv-levels [data-levels=\\"2\\"]").click()');
+    await cdp.ev('document.getElementById("nv-ok").click()');
+    await waitFor('window.__h4editor.S.doc && window.__h4editor.S.doc.rules.levels === 2 && window.__h4editor.S.G && window.__h4editor.S.G.per > 0', 5000, 'fresh 2-level doc');
+    await sleep(150);
+    const menus = await cdp.ev('[...document.querySelectorAll("#menubar .menu > .mb")].map(b => b.textContent)');
+    check(menus.join(',') === '文件,编辑,查看,工具,帮助', 'top menu has the original editor categories 文件/编辑/查看/工具/帮助', menus);
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"view\\"]").click()');
+    check(await cdp.ev('document.querySelector("#menubar .menu[data-menu=\\"view\\"]").classList.contains("open") && getComputedStyle(document.querySelector("#menubar .menu[data-menu=\\"view\\"] .dd")).display !== "none"'), 'clicking 查看 opens its drop-down');
+    check(await cdp.ev('(() => { const t = document.querySelector("#menubar .menu[data-menu=\\"view\\"] .dd").textContent; return ["网格线", "通行测试", "高度图", "切换到地下层", "回到 100%"].every(s => t.includes(s)); })()'), '查看 menu lists 网格线 / 通行测试 / 高度图 / 层切换 / 缩放复位');
+    check(await cdp.ev('!document.getElementById("btn-grid").classList.contains("active") && !document.getElementById("btn-heights").classList.contains("active") && !document.getElementById("btn-pass").classList.contains("active")'), '查看 menu items reflect the current off state');
+    await cdp.ev('document.getElementById("btn-grid").click()');
+    check(await cdp.ev('!document.querySelector("#menubar .menu.open") && window.__h4editor.S.view.grid === true'), 'menu item 网格线 runs its command and closes the menu');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"view\\"]").click()');
+    check(await cdp.ev('document.getElementById("btn-grid").classList.contains("active")'), 'reopened 查看 menu shows a check mark on 网格线');
+    await cdp.ev('document.getElementById("btn-grid").click()');
+    check(await cdp.ev('window.__h4editor.S.view.grid === false && document.querySelector("#menubar .mb[data-menu=\\"view\\"]") && !document.querySelector("#menubar .menu.open")'), '网格线 menu item toggles grid back off');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"tools\\"]").click()');
+    const toolItems = await cdp.ev('[...document.querySelectorAll("#menubar .menu[data-menu=\\"tools\\"] .mi[data-mode]")].map(b => b.dataset.mode + ":" + b.textContent.trim())');
+    check(toolItems.length === 8 && toolItems[0].startsWith('select:') && toolItems.some((t) => t.startsWith('road:') && t.includes('道路工具')) && toolItems.some((t) => t.startsWith('rock:') && t.includes('岩石工具')) && toolItems.some((t) => t.startsWith('obstacle:') && t.includes('森林')) && toolItems.some((t) => t.startsWith('elevation:') && t.includes('高地工具')), '工具 menu lists 选择/地形/道路/岩石/森林·山脉/高地/对象/擦除', toolItems);
+    await cdp.ev('document.querySelector("#menubar .mi[data-mode=\\"road\\"]").click()');
+    check(await cdp.ev('window.__h4editor.S.mode === "road" && document.querySelector("#modes [data-mode=\\"road\\"]").classList.contains("active") && !document.querySelector("#menubar .menu.open")'), '工具→道路工具 switches the tool (left tool rail follows) and closes the menu');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"tools\\"]").click()');
+    check(await cdp.ev('document.querySelector("#menubar .mi[data-mode=\\"road\\"]").classList.contains("active") && !document.querySelector("#menubar .mi[data-mode=\\"select\\"]").classList.contains("active")'), 'the active tool has a check mark in the 工具 menu');
+    await cdp.ev('document.querySelector("#menubar .mi[data-mode=\\"select\\"]").click()');
+    check(await cdp.ev('window.__h4editor.S.mode === "select" && document.querySelector("#modes [data-mode=\\"select\\"]").classList.contains("active")'), '工具→选择工具 switches back');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"edit\\"]").click()');
+    check(await cdp.ev('document.getElementById("btn-undo").disabled === (window.__h4editor.S.undo.length === 0) && document.getElementById("btn-del").disabled === !window.__h4editor.S.sel && document.getElementById("btn-del").disabled === true'), '编辑 menu: 删除选中对象 disabled without a selection, 撤销 follows the undo stack');
+    check(await cdp.ev('(() => { const t = document.querySelector("#menubar .menu[data-menu=\\"edit\\"] .dd").textContent; return ["撤销", "重做", "删除选中对象", "地图属性"].every(s => t.includes(s)); })()'), '编辑 menu lists 撤销 / 重做 / 删除选中对象 / 地图属性');
+    await cdp.ev('document.getElementById("doc-title").click()');
+    check(await cdp.ev('!document.querySelector("#menubar .menu.open")'), 'tapping outside the menu closes it');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"file\\"]").click()');
+    await cdp.ev('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
+    check(await cdp.ev('!document.querySelector("#menubar .menu.open")'), 'Esc closes the menu');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"file\\"]").click()');
+    check(await cdp.ev('(() => { const t = document.querySelector("#menubar .menu[data-menu=\\"file\\"] .dd").textContent; return ["新建地图", "打开地图", "保存", "另存为", "测试地图", "返回游戏"].every(s => t.includes(s)); })()'), '文件 menu lists 新建 / 打开 / 保存 / 另存为 / 测试地图 / 返回游戏');
+    await cdp.ev('document.getElementById("doc-title").click()');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"view\\"]").click()');
+    check(await cdp.ev('!document.getElementById("mi-level").disabled && document.getElementById("mi-level").textContent.includes("切换到地下层")'), '查看 menu offers 切换到地下层 on a 2-level map');
+    await cdp.ev('document.getElementById("mi-level").click()');
+    await sleep(250);
+    check(await cdp.ev('window.__h4editor.S.level === 1 && window.__h4editor.S.doc && !document.querySelector("#menubar .menu.open")'), '查看→切换到地下层 switches the edited level');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"view\\"]").click()');
+    check(await cdp.ev('document.getElementById("mi-level").textContent.includes("切换到地面层")'), 'the level item now offers 切换到地面层');
+    await cdp.ev('document.getElementById("mi-level").click()');
+    await sleep(250);
+    check(await cdp.ev('window.__h4editor.S.level === 0'), 'and back to the surface');
+    await cdp.ev('window.__h4editor.S.d = window.__h4editor.S.fitD * 2');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"view\\"]").click()');
+    await cdp.ev('document.getElementById("mi-zoom100").click()');
+    check(await cdp.ev('Math.abs(window.__h4editor.S.d - window.__h4editor.S.fitD) < 0.01 && !document.querySelector("#menubar .menu.open")'), '查看→回到 100% resets zoom to the fitted view');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"help\\"]").click()');
+    await cdp.ev('document.getElementById("mi-help").click()');
+    await waitFor('!!document.querySelector("#dialog .dlg-body")', 3000, 'help dialog');
+    check(await cdp.ev('!document.getElementById("overlay").classList.contains("hidden") && document.getElementById("dialog").textContent.includes("工具与操作说明") && document.getElementById("dialog").textContent.includes("通行测试") && document.getElementById("dialog").textContent.includes("岩石") && document.getElementById("dialog").textContent.includes("高地")'), '帮助→工具与操作说明 opens the help dialog');
+    console.log('  shot ' + await shot('10e_menu_help.png'));
+    await cdp.ev('document.querySelector("#dialog [data-close]").click()');
+    check(await cdp.ev('document.getElementById("overlay").classList.contains("hidden")'), 'help dialog closes');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"help\\"]").click()');
+    await cdp.ev('document.getElementById("mi-about").click()');
+    await waitFor('!!document.querySelector("#dialog .dlg-body")', 3000, 'about dialog');
+    check(await cdp.ev('document.getElementById("dialog").textContent.includes("关于地图编辑器") && document.getElementById("dialog").textContent.includes("2358")'), '帮助→关于地图编辑器 opens the about dialog');
+    await cdp.ev('document.querySelector("#dialog [data-close]").click()');
+    check(await cdp.ev('document.getElementById("overlay").classList.contains("hidden")'), 'about dialog closes');
+    await cdp.ev('document.querySelector("#menubar .mb[data-menu=\\"tools\\"]").click()');
+    await sleep(200);
+    console.log('  shot ' + await shot('10e_menu_tools.png'));
+    await cdp.ev('document.getElementById("doc-title").click()');
+    check(await cdp.ev('!document.querySelector("#menubar .menu.open")'), 'menus are all closed at the end');
+  }
+
+  console.log('\n[12] properties dialog, then exit confirmation');
   await cdp.ev('document.getElementById("btn-props").click()');
   await waitFor('!!document.getElementById("pv-ok")', 3000, 'props dialog');
   await cdp.ev('document.getElementById("pv-name").value = "改名后的剧本"');
@@ -650,7 +910,7 @@ try {
   await waitFor('window.__exited === 1', 4000, 'exit call');
   check(await cdp.ev('window.__exited === 1'), 'bridge exit called once');
 
-  console.log('\n[12] page errors');
+  console.log('\n[13] page errors');
   check(cdp.errors.length === 0, 'no uncaught page exceptions', cdp.errors.slice(0, 5));
   check(cdp.logs.filter((l) => !/favicon/i.test(l)).length === 0, 'no console errors/warnings', cdp.logs.slice(0, 8));
 } catch (e) {

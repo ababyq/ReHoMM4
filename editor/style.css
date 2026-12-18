@@ -224,3 +224,35 @@ select.sel, input.num {
 .stack-row .sel { flex: 1 1 0; min-width: 0; }
 .stack-row .num { width: 68px; flex: none; text-align: center; }
 #btn-pass.active { background: #4a1f1f; border-color: #d05050; color: #ff9c9c; font-weight: 700; }
+
+/* ---- 0.6.13: more original-editor tools (road, rock, obstacles, elevation, grid, heights) ---- */
+.tb.active { background: #3a2f16; border-color: var(--gold-d); color: var(--gold); }
+.rock-btn { display: inline-flex; align-items: center; gap: 6px; }
+.rock-btn .sw { width: 22px; height: 22px; border-radius: 5px; border: 1px solid #555; flex: none; }
+#panel-rock .btn-row { flex-wrap: wrap; gap: 6px; }
+#panel-rock .btn-row .btn { flex: 1 1 30%; }
+#panel-elevation #elev-grid { flex-wrap: nowrap; gap: 8px; }
+#panel-elevation #elev-grid .btn { flex: 1; height: 46px; font-size: 17px; }
+#panel-obstacle select.sel { width: 100%; }
+#panel-road .road-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ---- top menu bar: 文件 / 编辑 / 查看 / 工具 / 帮助 (the original editor's menu categories) ---- */
+#menubar { display: flex; align-items: stretch; gap: 2px; position: relative; }
+.menu { position: relative; }
+.mb { height: 40px; padding: 0 14px; border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--text); font-size: 15px; font-weight: 600; white-space: nowrap; }
+.mb:hover, .menu.open > .mb { background: var(--bg3); border-color: var(--line); color: var(--gold); }
+.dd { display: none; position: absolute; top: 44px; left: 0; z-index: 60; min-width: 218px; max-width: min(86vw, 380px); padding: 6px; border-radius: 12px; background: #23212c; border: 1px solid #45424f; box-shadow: 0 12px 34px rgba(0,0,0,.55); }
+.menu.open > .dd { display: block; }
+.mi { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 42px; padding: 6px 12px 6px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 14px; text-align: left; white-space: nowrap; }
+.mi:active { background: #34323f; }
+.mi .ck { flex: none; width: 20px; text-align: center; color: var(--gold); font-size: 15px; }
+.mi.active { color: var(--gold); background: #2d2718; }
+.mi.active .ck::before { content: '✓'; }
+.mi:disabled { opacity: 0.38; }
+.dd .sep { height: 1px; margin: 5px 8px; background: var(--line); }
+@media (max-width: 700px) {
+  #topbar { gap: 2px; padding: 0 6px; }
+  .mb { padding: 0 9px; font-size: 14px; }
+  .mi { font-size: 13px; }
+  #doc-title { font-size: 11px; }
+}

@@ -83,8 +83,17 @@ be no Android version at all.
     projection with original art extracted from the game's `.h4r` archives — terrain, road,
     river and cliff metatiles, plus 2358 adventure-map sprites (towns, mines, treasures,
     monsters, heroes, ...);
-  - paint terrain, roads and rivers (underground level too); place, move, edit and erase
-    objects — picked from the original editor's palette tree (the `.aop` files: Adventure
+  - the top bar is the original editor's menu bar — **File / Edit / View / Tools / Help**
+    (new map, open, save, save as, ▶ test map, back to game; undo, redo, delete selection,
+    map properties; grid lines, passability check, height map, switch surface/underground,
+    zoom back to 100%; select, terrain, road, rock, forest/mountains, high ground, object
+    and erase tools; how-to and about); the current tool and toggles are check-marked;
+  - the original toolbox painting tools: select, terrain (automatic transitions between
+    terrains), road (automatic kerbs and corners), rock (cave / stone walls), forest and
+    mountains (random obstacles by family and density), high ground (raise / lower, adjacent
+    corners differ by at most 16) — all on the current level, undoable;
+  - place, move, edit and erase objects — picked from the original editor's palette tree
+    (the `.aop` files: Adventure
     objects / Artifacts / Characters / Decorations / The Gathering Storm / Winds of War —
     33 groups, 2200+ entries, each with its original sprite), or searched by name and paged
     40 per page, with owners (none / red / blue / green / orange / purple / teal);

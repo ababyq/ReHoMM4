@@ -11,23 +11,76 @@
 <div id="app">
   <header id="topbar">
     <span class="brand">地图编辑器</span>
-    <button class="tb" id="btn-open">打开</button>
-    <button class="tb" id="btn-new">新建</button>
-    <button class="tb" id="btn-props">属性</button>
-    <button class="tb primary" id="btn-save">保存</button>
-    <button class="tb" id="btn-saveas">另存为</button>
-    <button class="tb" id="btn-test" title="保存并在游戏里直接加载这张地图玩（实机测试）">▶ 测试</button>
-    <button class="tb" id="btn-pass" title="通行测试：红色格子表示英雄不能步行通过">通行测试</button>
-    <button class="tb icon" id="btn-undo" title="撤销" disabled>↶</button>
-    <button class="tb icon" id="btn-redo" title="重做" disabled>↷</button>
+    <nav id="menubar">
+      <div class="menu" data-menu="file">
+        <button class="mb" data-menu="file">文件</button>
+        <div class="dd">
+          <button class="mi" id="btn-new"><span class="ck"></span>新建地图…</button>
+          <button class="mi" id="btn-open"><span class="ck"></span>打开地图…</button>
+          <div class="sep"></div>
+          <button class="mi" id="btn-save"><span class="ck"></span>保存</button>
+          <button class="mi" id="btn-saveas"><span class="ck"></span>另存为…</button>
+          <div class="sep"></div>
+          <button class="mi" id="btn-test"><span class="ck"></span>▶ 测试地图（保存并在游戏里开局）</button>
+          <div class="sep"></div>
+          <button class="mi" id="btn-exit"><span class="ck"></span>返回游戏</button>
+        </div>
+      </div>
+      <div class="menu" data-menu="edit">
+        <button class="mb" data-menu="edit">编辑</button>
+        <div class="dd">
+          <button class="mi" id="btn-undo" disabled><span class="ck"></span>撤销</button>
+          <button class="mi" id="btn-redo" disabled><span class="ck"></span>重做</button>
+          <div class="sep"></div>
+          <button class="mi" id="btn-del"><span class="ck"></span>删除选中对象</button>
+          <div class="sep"></div>
+          <button class="mi" id="btn-props"><span class="ck"></span>地图属性…</button>
+        </div>
+      </div>
+      <div class="menu" data-menu="view">
+        <button class="mb" data-menu="view">查看</button>
+        <div class="dd">
+          <button class="mi" id="btn-grid"><span class="ck"></span>网格线</button>
+          <button class="mi" id="btn-pass"><span class="ck"></span>通行测试（红色＝不能走）</button>
+          <button class="mi" id="btn-heights"><span class="ck"></span>高度图（明暗 + 高度数字）</button>
+          <div class="sep"></div>
+          <button class="mi" id="mi-level"><span class="ck"></span>切换到地下层</button>
+          <button class="mi" id="mi-zoom100"><span class="ck"></span>缩放：回到 100%</button>
+        </div>
+      </div>
+      <div class="menu" data-menu="tools">
+        <button class="mb" data-menu="tools">工具</button>
+        <div class="dd">
+          <button class="mi" data-mode="select"><span class="ck"></span>选择工具</button>
+          <button class="mi" data-mode="terrain"><span class="ck"></span>地形工具</button>
+          <button class="mi" data-mode="road"><span class="ck"></span>道路工具</button>
+          <button class="mi" data-mode="rock"><span class="ck"></span>岩石工具</button>
+          <button class="mi" data-mode="obstacle"><span class="ck"></span>森林 / 山脉工具（其他物体）</button>
+          <button class="mi" data-mode="elevation"><span class="ck"></span>高地工具</button>
+          <div class="sep"></div>
+          <button class="mi" data-mode="object"><span class="ck"></span>对象工具（原版调色板）</button>
+          <button class="mi" data-mode="erase"><span class="ck"></span>擦除工具</button>
+        </div>
+      </div>
+      <div class="menu" data-menu="help">
+        <button class="mb" data-menu="help">帮助</button>
+        <div class="dd">
+          <button class="mi" id="mi-help"><span class="ck"></span>工具与操作说明</button>
+          <button class="mi" id="mi-about"><span class="ck"></span>关于地图编辑器</button>
+        </div>
+      </div>
+    </nav>
     <div id="doc-title">未打开地图</div>
-    <button class="tb ghost" id="btn-exit">返回游戏</button>
   </header>
   <div id="main">
     <aside id="sidebar">
       <div id="modes">
         <button class="mode active" data-mode="select"><span class="mi">🖐</span><span>选择</span></button>
-        <button class="mode" data-mode="terrain"><span class="mi">⛰</span><span>地形</span></button>
+        <button class="mode" data-mode="terrain"><span class="mi">🗺</span><span>地形</span></button>
+        <button class="mode" data-mode="road"><span class="mi">🛣</span><span>道路</span></button>
+        <button class="mode" data-mode="rock"><span class="mi">🪨</span><span>岩石</span></button>
+        <button class="mode" data-mode="obstacle"><span class="mi">🌲</span><span>障碍</span></button>
+        <button class="mode" data-mode="elevation"><span class="mi">⛰</span><span>高地</span></button>
         <button class="mode" data-mode="object"><span class="mi">🏰</span><span>对象</span></button>
         <button class="mode" data-mode="erase"><span class="mi">🧽</span><span>擦除</span></button>
       </div>
@@ -40,8 +93,38 @@
         <div class="sec">道路</div>
         <div id="road-grid" class="road-grid"></div>
         <div class="sec">画笔</div>
-        <div id="brush-grid" class="btn-row"></div>
-        <div class="hint">轻点或拖动绘制。双指可平移、缩放地图。</div>
+        <div id="brush-grid" class="btn-row brush-grid"></div>
+        <div class="hint">轻点或拖动绘制地形；岸边、水陆交界会按原版过渡规则自动融合。双指可平移、缩放地图。</div>
+      </div>
+      <div id="panel-road" class="panel hidden">
+        <div class="sec">道路类型</div>
+        <div id="road-grid2" class="road-grid"></div>
+        <div class="sec">画笔</div>
+        <div class="btn-row brush-grid"></div>
+        <div class="hint">轻点或拖动放置道路（原版“道路工具”）；相邻道路会自动衔接转角。选“无”可擦掉道路。</div>
+      </div>
+      <div id="panel-rock" class="panel hidden">
+        <div class="sec">岩石类型</div>
+        <div id="rock-grid" class="btn-row"></div>
+        <div class="sec">画笔</div>
+        <div class="btn-row brush-grid"></div>
+        <div class="hint">岩石覆盖地面，形成不可通行的岩壁 / 洞穴（原版“岩石工具”）：岩壁＝洞窟黑、石壁＝石质黑；选“清除”恢复为普通地面。边缘会自动带上岩石过渡。</div>
+      </div>
+      <div id="panel-obstacle" class="panel hidden">
+        <div class="sec">障碍物类别</div>
+        <select id="obst-family" class="sel"></select>
+        <div class="sec">密度</div>
+        <div id="obst-amount" class="btn-row"></div>
+        <div class="sec">画笔</div>
+        <div class="btn-row brush-grid"></div>
+        <div class="hint">原版“森林、山脉和其他物体刷子”：树木、山脉、岩石、灌木、花丛、倒木、树桩、蘑菇按密度随机放置。轻点或拖动，已有对象的格子与水面上会跳过。</div>
+      </div>
+      <div id="panel-elevation" class="panel hidden">
+        <div class="sec">高度调整</div>
+        <div id="elev-grid" class="btn-row"></div>
+        <div class="sec">画笔</div>
+        <div class="btn-row brush-grid"></div>
+        <div class="hint">原版“提高或降低地形”：每点一次升降 8，相邻角点高差最多 16（0–255）。地图上叠加明暗与高度数字；打开“高度”按钮可随时查看。</div>
       </div>
       <div id="panel-object" class="panel hidden">
         <div class="sec">放置对象</div>

@@ -2,6 +2,20 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.14
+
+The editor's top bar is now the original Windows editor's menu bar — 文件 / 编辑 / 查看 / 工具 / 帮助 — with drop-down menus and check marks, replacing the flat row of buttons. The painting tools added in 0.6.13 are grouped in the original toolbox order, and two help pages document every tool.
+
+**New / 新增**
+
+- 顶部菜单栏按原版编辑器分类：**文件**（新建地图…、打开地图…、保存、另存为…、▶ 测试地图、返回游戏）、**编辑**（撤销、重做、删除选中对象、地图属性…）、**查看**（网格线、通行测试、高度图、切换到地下层 / 地面层、缩放：回到 100%）、**工具**（选择工具、地形工具、道路工具、岩石工具、森林 / 山脉工具、高地工具；对象工具、擦除工具）、**帮助**（工具与操作说明、关于地图编辑器）。
+  - 「工具」菜单里的顺序与原版工具箱一致：选择 → 地形 → 道路 → 岩石 → 森林 / 山脉 → 高地，后面是对象工具与擦除工具；当前工具带 ✓。
+  - 「查看」菜单按当前状态给 网格线 / 通行测试 / 高度图 打 ✓，可在 地面 / 地下 层之间切换（两层以上的地图），并可一键回到 100% 缩放。
+  - 「编辑」菜单的 撤销 / 重做 / 删除选中对象 会按当前状态启用或变灰。
+  - 新增「工具与操作说明」与「关于地图编辑器」两个帮助页。
+  - 左侧工具栏与底部缩放条保留；原来的按钮都还在（同名 id），快捷键与自动化测试不受影响。
+- 本版包含 0.6.13 的全部改动（原版 `.aop` 调色板分类树、313 位原版英雄与头像、74 种怪物、通行测试、新建地图，以及地形 / 道路 / 岩石 / 障碍 / 高地绘制工具），完整列表见下一节。
+
 ## 0.6.13
 
 The editor now works like the original Windows editor: its object palette is the original palette
