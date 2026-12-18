@@ -31,6 +31,20 @@ arm64 phones and tablets, Android 10+. One APK, no root.
 | --- | --- |
 | ![Installer](docs/screenshots/installer-zh.jpg) | ![Icon](docs/screenshots/icon.jpg) |
 
+### Map editor
+
+| Editor: original-art map, object palette, zoom bar | Open a map (my maps / built-in) |
+| --- | --- |
+| ![Editor](docs/screenshots/editor-map.jpg) | ![Open a map](docs/screenshots/editor-open.jpg) |
+
+| Object palette: 2360 models, browsed page by page | A selected object: owner, move, delete, bytes |
+| --- | --- |
+| ![Object palette](docs/screenshots/editor-objects.jpg) | ![Object properties](docs/screenshots/editor-object.jpg) |
+
+▶ Test: loads the map straight into the real game:
+
+![Test map](docs/screenshots/editor-test.jpg)
+
 ## Thanks to the mod authors
 
 This repository is only an **integration and a port**: the game's content, the Chinese story,
@@ -54,20 +68,32 @@ be no Android version at all.
 - **Chinese interface**: the in-game settings panel and the first-run installer are fully
   translated; a Noto Sans SC subset is embedded, so Chinese is drawn by a real CJK font;
 - **First-run installer**: GOG sign-in and download, GOG installer files, an already installed
-  game folder, or **import a game data archive (.zip)**;
+  game folder, or **import a game data archive (.zip)**; the page is backed by a bestiary
+  collage of 72 creatures, with buttons and text enlarged for phone touch screens;
 - **Chinese mod support**: 东方卷轴 (EQmod / Equilibris 3.5) loads directly — its
   `8bpp16.fon` Chinese font, a fixed-address mod arena and 60 mod hooks;
 - **Settings panel** from the gear at the top right of the title menu: game language,
   interface language, scaling, sidebar, renderer, skip intro, trackpad mode, save sync,
-  gamepad, folders;
-- **In-app map editor**: the ✎ pencil at the top right of the title menu opens an HTML
-  Canvas page (`editor/`, shipped in the APK assets, sharing the game's map folders):
-  open the game's own scenarios or ones you saved, paint terrain and roads (underground
-  level too), place, move, edit and erase objects (towns, mines, armies, heroes, treasures,
-  monsters, ... picked by category from the 2360-model catalog, with owners), edit the
-  scenario's rules (title, description, players and colours, teams, victory and loss
-  conditions), undo/redo, two-finger zoom and pan, save to your maps, and pick the map
-  under New game → Scenario in the game;
+  gamepad, folders — plus tabs for save management, cheat codes (one-tap nwc codes) and
+  the random map generator;
+- **In-app map editor**: the map button (🗺, left of the gear at the top right of the title
+  menu) opens an HTML Canvas page (`editor/`, shipped in the APK assets, sharing the game's
+  map folders):
+  - open the game's own scenarios or ones you saved; the map is drawn in 2:1 isometric
+    projection with original art extracted from the game's `.h4r` archives — terrain, road,
+    river and cliff metatiles, plus 2358 adventure-map sprites (towns, mines, treasures,
+    monsters, heroes, ...);
+  - paint terrain, roads and rivers (underground level too); place, move, edit and erase
+    objects — 2360 models picked by category, searchable and paged 40 per page, with owners
+    (none / red / blue / green / orange / purple / teal);
+  - edit the scenario's rules (title, description, players and colours, teams, victory and
+    loss conditions);
+  - a zoom bar at the bottom (50%–400%, a tick every 25%, drag to zoom, a
+    "back to 100%" button), two-finger zoom and pan, undo/redo;
+  - save to **My Maps** (`Maps/My Maps`) and pick the map under New game → Scenario → My
+    Maps in the game; built-in maps open read-only, use "Save as" to get an editable copy;
+  - **▶ Test**: saves the map and loads it straight into the real game — it restarts, picks
+    the map and starts the scenario, so you see the result in seconds;
 - **Trackpad mode**: one finger moves the pointer, a tap clicks — handy on a small phone;
 - **Mobile work**: wide and notched-screen layouts, touch input (two-finger right click,
   two-finger map panning), Android log permissions, static build (one APK, no extra `.so`
@@ -110,7 +136,7 @@ unpacked; the installer puts it in
 | Right click | two-finger tap |
 | Pan the map | two-finger drag |
 | Settings | gear at the top right of the title menu |
-| Map editor | pencil (✎) at the top right of the title menu |
+| Map editor | map button (🗺, left of the gear) at the top right of the title menu |
 | Trackpad mode | in the settings: one finger moves the pointer, a tap clicks |
 
 ### 4. Multiplayer
@@ -128,6 +154,7 @@ reachable network).
 
 - the map editor edits single scenario maps (`.h4c`; multi-map campaign files are refused);
   editing event/trigger scripts (event points, conditions, actions) is not supported yet;
+  built-in maps are read-only — use "Save as" to keep an editable copy in My Maps;
 - the APK is debug-signed;
 - an idle menu logs `watchdog: no frame presented` warnings (harmless);
 - some text drawn by the original engine (e.g. the copyright line on the title screen) can
