@@ -11,10 +11,8 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
-import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -38,7 +36,9 @@ import java.util.Locale;
 // h4OpenEditor: the main menu's ✎ button (menu_button_drawn.cpp). It lists the game's own maps
 // (game/maps, the game's maps' folder) and the player's (the maps' folder the game lists under
 // New game > Scenario: player/data/h4/install/maps, where the random map generator also saves) and
-// saves the edited scenario there.
+// saves the edited scenario in its own subfolder there (SAVE_FOLDER: the game lists every folder of
+// the maps' folder, so the player's own scenarios sit together in one place in its list, not
+// among the game's maps). Scenarios saved before that folder existed are moved into it.
 //
 // The page (editor/js/app.js's bridge) calls window.H4E.post(id, method, argsJson) on the
 // WebView's JavaBridge thread and is answered on the UI thread with
@@ -49,9 +49,17 @@ import java.util.Locale;
 //   exit     {}
 // Campaign containers (several maps in one file: bytes[14] != 0) are left out of the list.
 public class EditorActivity extends Activity {
+    // The player's own scenarios: <player's maps>/My Maps/. The game's scenario list shows it as a
+    // folder (letters first, so before the game's Chinese folders), so the edited maps are found in
+    // one place. Its name is ASCII: the game reads the folder names as its own (GBK) bytes and the
+    // Java side writes UTF-8, so a Chinese folder made here would show as mojibake in the game (the
+    // game's own Chinese folders are GBK bytes from its data, which Java cannot even open).
+    private static final String SAVE_FOLDER = "My Maps";
+    private static final String[] EARLIER_FOLDERS = {"自创剧本"};  // (UTF-8 folders of earlier builds)
     private WebView web;
     private File builtinDir;  // the game's maps (game/maps)
     private File userDir;     // the player's maps (player/data/h4/install/maps)
+    private File ownDir;      // the player's own scenarios (player's maps/My Maps)
 
     @Override
     protected void onCreate(Bundle state) {
@@ -61,7 +69,10 @@ public class EditorActivity extends Activity {
         if (ext == null) ext = getFilesDir();  // (as HeroesActivity.filesRoot)
         builtinDir = new File(ext, "game/maps");
         userDir = new File(ext, "player/data/h4/install/maps");
+        ownDir = new File(userDir, SAVE_FOLDER);
         userDir.mkdirs();
+        ownDir.mkdirs();
+        migrateOwnMaps();
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -80,13 +91,6 @@ public class EditorActivity extends Activity {
             }
         });
         web.addJavascriptInterface(new Bridge(), "H4E");
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onConsoleMessage(ConsoleMessage m) {
-                Log.i("H4Editor", m.message() + " (" + m.sourceId() + ":" + m.lineNumber() + ")");
-                return true;
-            }
-        });
         final FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF12141C);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -167,7 +171,6 @@ public class EditorActivity extends Activity {
     private final class Bridge {
         @JavascriptInterface
         public void post(final int id, final String method, final String argsJson) {
-            Log.i("H4Editor", "bridge " + method + " id=" + id + " args=" + (argsJson == null ? 0 : argsJson.length()));
             boolean ok = true;
             JSONObject payload = new JSONObject();
             try {
@@ -187,8 +190,6 @@ public class EditorActivity extends Activity {
                     // (an empty payload still rejects the call)
                 }
             }
-            final String brief = payload.has("bytes") ? ("bytes=" + payload.optString("bytes").length()) : payload.toString();
-            Log.i("H4Editor", "bridge " + method + " -> ok=" + ok + " " + (brief.length() > 240 ? brief.substring(0, 240) : brief));
             final boolean fok = ok;
             final JSONObject fpayload = payload;
             final String fmethod = method;
@@ -218,6 +219,7 @@ public class EditorActivity extends Activity {
         final JSONArray maps = new JSONArray();
         final List<File> builtin = new ArrayList<>();
         final List<File> user = new ArrayList<>();
+        migrateOwnMaps();
         collect(builtinDir, builtin, 0);
         collect(userDir, user, 0);
         // The game's own maps by folder (its folders, then the names); the player's newest first.
@@ -229,6 +231,34 @@ public class EditorActivity extends Activity {
         addMaps(builtin, builtinDir, true, maps);
         addMaps(user, userDir, false, maps);
         return new JSONObject().put("maps", maps);
+    }
+
+    // Earlier builds saved straight into the player's maps' folder or into a folder of their own;
+    // move those scenarios into ownDir (the game's list shows it as one folder named My Maps). A
+    // name already in ownDir stays where it is.
+    private void migrateOwnMaps() {
+        if (ownDir == null || !ownDir.isDirectory()) return;
+        for (String older : EARLIER_FOLDERS) {
+            final File dir = new File(userDir, older);
+            final File[] fs = dir.isDirectory() ? dir.listFiles() : null;
+            if (fs == null) continue;
+            for (File f : fs) {
+                if (f.isDirectory() || !f.getName().toLowerCase(Locale.ROOT).endsWith(".h4c")) continue;
+                final File dst = new File(ownDir, f.getName());
+                if (!dst.exists() && !f.renameTo(dst)) Log.w("H4Editor", "move " + f.getName() + " failed");
+            }
+            final String[] left = dir.list();
+            if (left != null && left.length == 0 && !dir.delete()) Log.w("H4Editor", "remove " + older + " failed");
+        }
+        final File[] fs = userDir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (f.isDirectory() || f.getName().startsWith(".")) continue;
+            if (!f.getName().toLowerCase(Locale.ROOT).endsWith(".h4c") || IsCampaign(f)) continue;
+            final File dst = new File(ownDir, f.getName());
+            if (dst.exists()) continue;
+            if (!f.renameTo(dst)) Log.w("H4Editor", "move " + f.getName() + " failed");
+        }
     }
 
     private static void collect(File dir, List<File> out, int depth) {
@@ -325,10 +355,10 @@ public class EditorActivity extends Activity {
             throw new Exception("地图数据格式不对");
         }
         final boolean overwrite = args.optBoolean("overwrite", false);
-        if (!userDir.isDirectory() && !userDir.mkdirs()) throw new Exception("无法创建地图目录");
-        final File target = new File(userDir, name + ".h4c");
+        if (!ownDir.isDirectory() && !ownDir.mkdirs()) throw new Exception("无法创建地图目录");
+        final File target = new File(ownDir, name + ".h4c");
         if (target.exists() && !overwrite) return new JSONObject().put("exists", true);
-        final File tmp = new File(userDir, "." + name + ".h4c.tmp");
+        final File tmp = new File(ownDir, "." + name + ".h4c.tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(data);
         }

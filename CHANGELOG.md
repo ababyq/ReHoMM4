@@ -2,6 +2,27 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.10
+
+The map editor's own scenarios now go into one fixed folder, `My Maps`, which the game's
+New game > Scenario list shows as a `[My Maps]` folder near the top (the game sorts its
+lettered folder names before its Chinese ones), instead of the maps' folder itself where they
+were hard to find among the game's maps. The game reads the maps' folder each time the
+Scenario list is opened, so a map saved in the editor is in `[My Maps]` when you go back to
+the game. Scenarios saved by 0.6.9 (in the maps' folder itself or in the earlier folder) are
+moved into `My Maps` automatically when the editor opens.
+
+**Fixed / 修复**
+
+- 编辑器保存的自创剧本改放到固定文件夹 `My Maps`。游戏的“新游戏 → 剧本”列表把每个子文件夹
+  列成一行（字母开头的排在自带的中文文件夹前面），所以回到游戏打开“新游戏 → 剧本”就能看到
+  `[My Maps]`，点进去就是自己做的剧本；以前存在地图根目录或旧文件夹里的剧本会在地图列表读取
+  （打开编辑器）时自动移进 `My Maps`，不会丢。
+- 文件夹用英文名 `My Maps`：游戏按 GBK 显示名字，编辑器（Java 层）只能写 UTF-8，中文文件夹名
+  在游戏列表里会变成乱码，所以取了一个字母开头、排在前面的固定名字。
+- 游戏每次打开“新游戏 → 剧本”都会重新读地图目录，编辑器里保存完回到游戏即可直接看到并开局，
+  不用重启；编辑器里的保存提示同步改成了 `My Maps`。
+
 ## 0.6.9
 
 A map editor in the app: ✎ on the main menu opens it (editor/ in the app's assets: an HTML page

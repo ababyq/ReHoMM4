@@ -1035,7 +1035,7 @@ async function openMapDialog() {
       .filter((m) => !q || String(m.name || '').toLowerCase().includes(q))
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
     if (!items.length) {
-      list.innerHTML = `<div class="map-empty">${tab === 'user' ? '还没有自己保存的地图。新建一张地图并保存后会出现在这里。' : (q ? '没有匹配的地图' : '没有自带地图')}</div>`;
+    list.innerHTML = `<div class="map-empty">${tab === 'user' ? '「My Maps」里还没有地图。新建一张地图并保存后会出现在这里。' : (q ? '没有匹配的地图' : '没有自带地图')}</div>`;
       return;
     }
     list.innerHTML = items.map((m) => {
@@ -1084,7 +1084,7 @@ function newMapDialog() {
       <div class="field"><label>地图尺寸</label><div class="seg" id="nv-size">${seg('size', [{ v: 76, label: '小型 76' }, { v: 152, label: '中型 152' }, { v: 228, label: '大型 228' }, { v: 304, label: '巨型 304' }], sel.size)}</div></div>
       <div class="field"><label>层数</label><div class="seg" id="nv-levels">${seg('levels', [{ v: 1, label: '仅地面' }, { v: 2, label: '地面 + 地下' }], sel.levels)}</div></div>
       <div class="field"><label>玩家数</label><div class="seg" id="nv-players">${seg('players', [{ v: 2, label: '2 人' }, { v: 3, label: '3 人' }, { v: 4, label: '4 人' }, { v: 5, label: '5 人' }, { v: 6, label: '6 人' }], sel.players)}</div></div>
-      <div class="form-note">默认地形是草地，地面全部可见。创建后可用“地形”“对象”工具自由编辑，保存后进入游戏“新游戏 → 剧本”即可游玩。</div>
+      <div class="form-note">默认地形是草地，地面全部可见。创建后可用“地形”“对象”工具自由编辑；保存到固定文件夹「My Maps」（游戏“新游戏 → 剧本”列表里的 [My Maps] 文件夹）；回到游戏打开“新游戏 → 剧本 → [My Maps]”即可看到并开局。</div>
     </div>
     <div class="dlg-foot"><button class="btn" data-close>取消</button><button class="btn primary" id="nv-ok">创建</button></div>`);
   const wire = (wrapId, key) => {
@@ -1161,7 +1161,7 @@ async function saveMapWithName(name, overwrite) {
     if (r && r.ok) {
       S.path = r.path || null; S.saveName = name; S.builtin = false; S.dirty = false; S.mapsLoaded = false;
       closeDialog(); updateTitle();
-      toast('已保存：' + name + '.h4c');
+    toast('已保存到「My Maps」：' + name + '.h4c');
       return;
     }
     if (r && r.exists && !overwrite) {
@@ -1181,7 +1181,7 @@ function saveAsDialog() {
     <div class="dlg-head"><h3>保存地图</h3><button class="dlg-x" data-close>✕</button></div>
     <div class="dlg-body">
       <div class="field"><label>文件名（保存为 .h4c）</label><input id="sv-name" type="text" value="${esc(name0)}" maxlength="80" autocomplete="off"></div>
-      <div class="form-note">保存到游戏的剧本目录，进入游戏后可在“新游戏 → 剧本”中找到。地图标题（属性里设置）与文件名可以不同。</div>
+          <div class="form-note">保存到固定文件夹「My Maps」：游戏“新游戏 → 剧本”列表里的 [My Maps] 文件夹。地图标题（属性里设置）与文件名可以不同。</div>
     </div>
     <div class="dlg-foot"><button class="btn" data-close>取消</button><button class="btn primary" id="sv-ok">保存</button></div>`);
   $('sv-ok').addEventListener('click', async () => {

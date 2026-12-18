@@ -39,7 +39,16 @@ node tools/ui_test.mjs <官方地图目录>        # 无头浏览器 UI 冒烟�
 - `platforms/android/app/src/main/java/games/hazzard/heroes4/EditorActivity.java`：
   WebView、沉浸式全屏、输入法底边距、`@JavascriptInterface` 的 `H4E` 桥。
 - 桥方法：`listMaps`（玩家地图目录 + 游戏自带地图目录）、`readFile`、`saveMap`（写
-  `…/files/player/data/h4/install/maps/<名字>.h4c`）、`exit`。
+  `…/files/player/data/h4/install/maps/My Maps/<名字>.h4c`）、`exit`。
+- 保存位置固定在玩家地图目录下的 `My Maps` 子文件夹。游戏“新游戏 → 剧本”的列表会把
+  这个文件夹显示为 `[My Maps]`（字母开头的文件夹排在自带的中文文件夹前面，一眼能看到），
+  点进去就是编辑器保存的剧本。文件夹名用 ASCII：游戏把文件名当自己的 GBK 字节显示，而
+  Java 这边写的是 UTF-8，中文名在游戏里会显示成乱码（自带的中文文件夹是数据包里的 GBK
+  字节，Java 连打开都做不到）。旧版本存在 `maps` 根目录或旧文件夹里的剧本在列表读取时
+  自动移进 `My Maps`。生成器写到 `RandomMaps/` 的地图仍和以前一样出现在“我的地图”里。
+- 游戏每次打开“新游戏 → 剧本”都会重新读地图目录（实测：启动后新建的文件夹/地图在随后
+  打开的列表里立刻出现），编辑器里保存的地图回到游戏后直接出现在“新游戏 → 剧本 →
+  `[My Maps]`”里，不用重启。
 - 主菜单图标在 `h4/src/menu_button_drawn.cpp`（`H4_EDITOR`，词条 `Editor` 在
   `h4/ui_text/zh.json`）；`H4E` 回调由 `h4/src/menu_button_android.cpp` 的
   `h4::native::OpenEditor` 接到 `HeroesActivity.h4OpenEditor()`。
