@@ -388,10 +388,12 @@ void Ui::Slider(const std::string& label, float value, float lo, float hi, std::
 }
 
 void Ui::Tabs(const std::vector<std::string>& names, int selected, std::function<void(int)> pick) {
-  const int lh = LineHeight(20), rh = lh + S(12), gap = S(6);
+  const int lh = LineHeight(20), rh = lh + S(12), gap = S(5);
   const int avail = w_ - S(kBorder) - S(kPad) - S(kBorder) - S(kPad);
   std::vector<int> widths;
-  for (size_t i = 0; i < names.size(); ++i) widths.push_back(std::max(S(96), TextWidth(names[i], 20) + S(34)));
+  // The padding is sized for the settings' tabs: the row fits the 720-wide panel in Chinese
+  // and English (longer names still wrap to a second row).
+  for (size_t i = 0; i < names.size(); ++i) widths.push_back(std::max(S(84), TextWidth(names[i], 20) + S(28)));
   // A row's worth of tabs at a time (a narrow panel or a language's longer names wraps to a
   // second row), each row centred on the panel.
   size_t first = 0;

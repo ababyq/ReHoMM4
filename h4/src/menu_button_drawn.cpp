@@ -102,10 +102,21 @@ uint64_t g_point_ms = 0;               // when it last moved
 h4::app_ui::Panel g_panel;    // the settings, or what they opened
 bool g_open = false;          // the panel is shown (else ⚙)
 bool g_restart_now = false;   // a language picked (H4_RESTART): the app starts again, outside g_mu
-int g_settings_tab = 0;   // the settings' tab shown (BuildBasics, BuildSavedTab, BuildCheats, BuildMaps)
+// The settings' tabs, left to right: the basics, the saved games, the maps (the map editor, the
+// generator, importing maps: "map management"), the cheats, and the about (the credits, the
+// project's pages, and the updates: What's new? and the update check).
+enum SettingsTab {
+  kTabBasics = 0,
+  kTabSaved = 1,
+  kTabMaps = 2,
+  kTabCheats = 3,
+  kTabAbout = 4,
+  kTabCount = 5,
+};
+int g_settings_tab = kTabBasics;   // the settings' tab shown
 int g_cheat_page = 0;
-int g_basics_page = 0, g_saves_page = 0, g_random_page = 0;     // the cheats tab's page (the hero and the map, the army, the items)
-int g_maps_page = 0;                                          // the maps tab's page (the generator, importing maps)
+int g_basics_page = 0, g_saves_page = 0, g_random_page = 0;     // the basics tab's page (the language, the display, the controls), the saved games' page and the generator's
+int g_maps_page = 0;                                          // the maps tab's page (the editor, the generator, importing maps)
 int g_save_exp = 0, g_save_imp = 0;  // the saved games' states drawn last (Android; the tab redraws on a change)
 int g_rm_state = 0;                  // the random map job's state drawn last
 int g_map_imp = 0;                   // the maps' import state drawn last (Android)
@@ -696,6 +707,8 @@ void BuildCheats(Ui& ui);
 void BuildRandomMap(Ui& ui);
 void BuildMaps(Ui& ui);
 void BuildImportMap(Ui& ui);
+void BuildEditorPage(Ui& ui);
+void BuildAbout(Ui& ui);
 int SettingsWidth(int tab);
 
 void Close() {
@@ -747,12 +760,12 @@ void ShowUpdate() {
       case kChecking:
         ui.Title(ui.T("Updates"));
         ui.Paragraph(ui.T("Checking GitHub for a new version…"), true);
-        ui.Buttons({{ui.T("Cancel"), [] { ShowSettings(); }}});
+    ui.Buttons({{ui.T("Cancel"), [] { ShowSettingsTab(kTabAbout); }}});
         break;
       case kLatest:
         ui.Title(ui.T("Up to date"));
         ui.Paragraph(h4::TrIn(ui.lang(), "You have the latest version: {1}.", {have}), true);
-        ui.Buttons({{"OK", [] { ShowSettings(); }}});
+    ui.Buttons({{"OK", [] { ShowSettingsTab(kTabAbout); }}});
         break;
       case kNewer: {
         ui.Title(ui.T("A new version"));
@@ -770,7 +783,7 @@ void ShowUpdate() {
                              }});
         buttons.push_back({ui.T("What's new"), [] { h4::native::OpenUrl(g_upd_page); }});
 #endif
-        buttons.push_back({ui.T("Later"), [] { ShowSettings(); }});
+    buttons.push_back({ui.T("Later"), [] { ShowSettingsTab(kTabAbout); }});
         ui.Buttons(buttons);
         break;
       }
@@ -795,12 +808,12 @@ void ShowUpdate() {
           ui.Paragraph(done, true);
         }
 #endif
-        ui.Buttons({{"OK", [] { ShowSettings(); }}});
+    ui.Buttons({{"OK", [] { ShowSettingsTab(kTabAbout); }}});
         break;
       case kFailed:
         ui.Title(ui.T("Updates"));
         ui.Paragraph(ui.T("Could not reach GitHub. Try again later."), true);
-        ui.Buttons({{"OK", [] { ShowSettings(); }}});
+    ui.Buttons({{"OK", [] { ShowSettingsTab(kTabAbout); }}});
         break;
     }
   });
@@ -811,7 +824,7 @@ void ShowUpdate() {
 #if defined(H4_SYNC_HELP)
 void ShowSyncHelp() {
   g_panel.Set(560, UiLang(), [](Ui& ui) {
-    ui.Anywhere([] { ShowSettings(); });
+    ui.Anywhere([] { ShowSettingsTab(kTabSaved); });
     ui.Paragraph(ui.T(
         "Saved games sync\n\nYour saves are kept in step with the folder ~/ReHOMM4 (made at the first start): file by "
         "file, the newer copy wins, nothing is deleted. Carry that folder to your other devices with a sync tool:\n\n"
@@ -835,12 +848,12 @@ void ShowSyncPanel(bool back) {
     auto act = b.second;
     b.second = [act, back] {
       if (act) act();
-      if (back) ShowSettings();
+      if (back) ShowSettingsTab(kTabSaved);
       else g_open = false;
     };
   }
   p.buttons.push_back({h4::TrIn(UiLang(), "Cancel"), [back] {
-                         if (back) ShowSettings();
+                         if (back) ShowSettingsTab(kTabSaved);
                          else g_open = false;
                        }});
   ShowMessage(p.title, p.text, p.buttons);
@@ -921,14 +934,14 @@ void ShowWhatsNew() {
   const int fw = fr.src_w > 0 ? fr.src_w : 800, fh = fr.src_h > 0 ? fr.src_h : 600;
   g_panel.Set(std::min(720, fw - 40), UiLang(), [fh](Ui& ui) {
     g_wn_shown = g_wn;
-    ui.Close([] { ShowSettings(); });
+  ui.Close([] { ShowSettingsTab(kTabAbout); });
     ui.Title(ui.T("What's new?"));
     std::vector<std::pair<std::string, std::function<void()>>> bottom;
 #if !defined(H4_SWITCH_APP)  // (no browser there)
     bottom.push_back({ui.T("Upstream releases"), [] { h4::native::OpenUrl(std::string(kUpstreamPage) + "/releases"); }});
     bottom.push_back({ui.T("Go to releases"), [] { h4::native::OpenUrl(kReleasesPage); }});
 #endif
-    bottom.push_back({ui.T("Close"), [] { ShowSettings(); }});
+    bottom.push_back({ui.T("Close"), [] { ShowSettingsTab(kTabAbout); }});
     // The last 5 releases, newest first.
     const std::vector<Release>& shown = g_recent;
     if (g_wn != kWnReady || shown.empty()) {
@@ -1195,8 +1208,10 @@ void CheatSay(const std::string& code) {
   std::fprintf(stderr, "h4: cheat: %s\n", code.c_str());
 }
 
-// ---- the settings' tabs: the basics (as before), the saved games (the sync, and the phone's
-// backup), the cheats (the game's own chat commands, the mod's trainer), the random map generator.
+// ---- the settings' tabs: the basics (the language, the display, the controls), the saved games
+// (the sync, and the phone's backup), the maps ("map management": the map editor, the random map
+// generator, importing maps), the cheats (the game's own chat commands, the mod's trainer) and
+// the about (the credits, the project's pages, the updates: What's new?, the update check).
 
 // One size for all the tabs: the level 1 (the left column) and its level 2 (the right).
 int SettingsWidth(int tab) {
@@ -1205,8 +1220,8 @@ int SettingsWidth(int tab) {
 }
 
 void ShowTabs(Ui& ui) {
-  ui.Tabs({ui.T("Basics"), ui.T("Saved games"), ui.T("Cheats"), ui.T("Maps")}, g_settings_tab,
-           ShowSettingsTab);
+  ui.Tabs({ui.T("Basics"), ui.T("Saved games"), ui.T("Maps"), ui.T("Cheats"), ui.T("About")},
+          g_settings_tab, ShowSettingsTab);
 }
 
 // The tab's content: the title, the tabs, the chosen tab's level 1 and level 2.
@@ -1215,9 +1230,10 @@ void BuildSettingsPanel(Ui& ui) {
   ui.Title(std::string(ui.T("Settings")) + " ReHoMM4 v" H4_VERSION_STRING);
   ShowTabs(ui);
   switch (g_settings_tab) {
-    case 1: BuildSavedTab(ui); break;
-    case 2: BuildCheats(ui); break;
-    case 3: BuildMaps(ui); break;
+    case kTabSaved: BuildSavedTab(ui); break;
+    case kTabMaps: BuildMaps(ui); break;
+    case kTabCheats: BuildCheats(ui); break;
+    case kTabAbout: BuildAbout(ui); break;
     default: BuildBasics(ui); break;
   }
 }
@@ -1230,7 +1246,7 @@ int SettingsHeight() {
     measured_lang = UiLang();
     height = 0;
     const int was = g_settings_tab;
-    for (int tab = 0; tab < 4; ++tab) {
+    for (int tab = 0; tab < kTabCount; ++tab) {
       g_settings_tab = tab;
       h4::app_ui::Panel probe;
       probe.Set(SettingsWidth(tab), UiLang(), BuildSettingsPanel);
@@ -1253,7 +1269,7 @@ void ShowSettings() { ShowSettingsTab(0); }
 
 void ShowCheats(int page) {
   g_cheat_page = std::clamp(page, 0, 2);
-  ShowSettingsTab(2);
+  ShowSettingsTab(kTabCheats);
 }
 
 // The level 1 at the left (the selected page marked with >), the level 2 at the right.
@@ -1354,8 +1370,7 @@ void BuildRandomMap(Ui& ui) {
 }
 
 // The saved games' tab: the sync (the desktop's folder) or the phone's backup (Android). It was a
-// page of the basics, merged into its last section, and is a tab of its own again: the four tabs
-// are the basics, the saved games, the cheats, the maps.
+// page of the basics, merged into its last section, and is a tab of its own again.
 void BuildSavedTab(Ui& ui) {
 #if defined(H4_SYNC_HELP)
   ui.LabelButton(ui.T("Saved games sync"), "?", ShowSyncHelp);
@@ -1380,11 +1395,24 @@ void BuildSavedTab(Ui& ui) {
 }
 
 // The maps' tab: the generator, and (Android) importing maps the system's file picker hands over.
+// The map editor, in the app: its own window with the HTML Canvas editor (Android only).
+void BuildEditorPage(Ui& ui) {
+  ui.Paragraph(ui.T("The map editor edits the game's own maps and new scenarios with the game's terrain, "
+                    "objects, heroes and monsters. It saves them into My Maps, where the game lists them "
+                    "under New game > Scenario."));
+#if defined(H4_EDITOR)
+  ui.Buttons({{ui.T("Open the map editor"), [] { h4::native::OpenEditor(); }}});
+#else
+  ui.Paragraph(ui.T("The map editor is available in the Android app."), true);
+#endif
+}
+
 void BuildMaps(Ui& ui) {
   ui.BeginColumns(176, 24);
-  BuildNav(ui, {ui.T("Generator"), ui.T("Import map")}, g_maps_page);
+  BuildNav(ui, {ui.T("Map editor"), ui.T("Generator"), ui.T("Import map")}, g_maps_page);
   ui.NextColumn();
-  if (g_maps_page == 0) BuildRandomMap(ui);
+  if (g_maps_page == 0) BuildEditorPage(ui);
+  else if (g_maps_page == 1) BuildRandomMap(ui);
   else BuildImportMap(ui);
   ui.EndColumns();
 }
@@ -1413,10 +1441,9 @@ void BuildImportMap(Ui& ui) {
 }
 
 void BuildBasics(Ui& ui) {
-  // The about last (as asked: the project's page at the bottom of the list); the language and the
-  // display settings under their parents only (they used to be copied onto the about page too).
-  const std::vector<std::string> pages = {ui.T("Languages"), ui.T("Display"), ui.T("Controls"),
-                                          ui.T("Updates and about")};
+  // The language, the display and the controls. The update check and What's new? are under the
+  // Updates tab; the credits (the project's pages and the thanks) are under About.
+  const std::vector<std::string> pages = {ui.T("Languages"), ui.T("Display"), ui.T("Controls")};
   ui.BeginColumns(176, 24);
   BuildNav(ui, pages, g_basics_page);
   ui.NextColumn();
@@ -1510,40 +1537,47 @@ void BuildBasics(Ui& ui) {
 #endif
       break;
     }
-    default: {  // the update check and this project's pages
-#if !defined(H4_SWITCH_APP)  // (the Switch has no GitHub check: no What's new?, no update)
-    FetchReleases();  // (once: tells whether there is a newer version)
-    {  // What's new?; the update check ("Update available" in another colour when there is one)
-      const bool newer = g_wn == kWnReady && !g_newer.empty();
-      std::vector<std::pair<std::string, std::function<void()>>> row = {{ui.T("What's new?"), ShowWhatsNew}};
-#if defined(H4_UPDATES)
-      row.push_back({ui.T(newer ? "Update available" : "Check for updates"), [] {
-                       g_upd = kChecking;
-                       ShowUpdate();
-                       CheckForUpdates();
-                     }});
-      ui.InfoButtons("", row, newer ? 1 : -1);
-#else
-      ui.InfoButtons("", row);
-#endif
-      g_wn_shown = g_wn;
-    }
-#endif
-    // This project's own pages: the release notes and the download are ours, the credit and the
-    // thanks are the upstream author's (a Chinese localization and data bundle of his port).
-  ui.Paragraph(ui.T("A Chinese localization and data bundle of the ReHoMM4 port by evilHazzarD."));
-    {
-      std::vector<std::pair<std::string, std::function<void()>>> links = {
-          {ui.T("Support the author on Ko-fi"), [] { h4::native::OpenUrl(kCoffeePage); }},
-          {ui.T("Upstream project"), [] { h4::native::OpenUrl(kUpstreamPage); }},
-          {ui.T("Author's GitHub"), [] { h4::native::OpenUrl("https://github.com/ababyq"); }},
-      };
-      ui.InfoButtons("", links);
-    }
-      break;
-    }
   }
   ui.EndColumns();
+}
+
+// The about: the credits (the port, its localization and data bundle, the game), the project's
+// pages (the release notes and the download are ours, the credit and the thanks are the upstream
+// author's — a Chinese localization and data bundle of his port), the updates (What's new? and
+// the update check; "Update available" in another colour when there is one) and the version in
+// hand.
+void BuildAbout(Ui& ui) {
+  ui.Paragraph(ui.T("ReHoMM4 is a fan port of Heroes of Might and Magic IV, rebuilt with the x86recomp "
+                    "recompilation runtime."));
+  ui.Paragraph(ui.T("Original port and upstream project: evilHazzarD. Chinese localization and data bundle: "
+                    "evilHazzarD."));
+  ui.Paragraph(ui.T("Heroes of Might and Magic IV and its data are the work of New World Computing and its "
+                    "publishers."));
+  std::vector<std::pair<std::string, std::function<void()>>> links = {
+      {ui.T("Support the author on Ko-fi"), [] { h4::native::OpenUrl(kCoffeePage); }},
+      {ui.T("Upstream project"), [] { h4::native::OpenUrl(kUpstreamPage); }},
+      {ui.T("Author's GitHub"), [] { h4::native::OpenUrl("https://github.com/ababyq"); }},
+  };
+  ui.InfoButtons("", links);
+#if !defined(H4_SWITCH_APP)  // (the Switch has no GitHub check: no What's new?, no update)
+  FetchReleases();  // (once: tells whether there is a newer version)
+  {  // What's new?; the update check
+    const bool newer = g_wn == kWnReady && !g_newer.empty();
+    std::vector<std::pair<std::string, std::function<void()>>> row = {{ui.T("What's new?"), ShowWhatsNew}};
+#if defined(H4_UPDATES)
+    row.push_back({ui.T(newer ? "Update available" : "Check for updates"), [] {
+                     g_upd = kChecking;
+                     ShowUpdate();
+                     CheckForUpdates();
+                   }});
+    ui.InfoButtons("", row, newer ? 1 : -1);
+#else
+    ui.InfoButtons("", row);
+#endif
+    g_wn_shown = g_wn;
+  }
+#endif
+  ui.Paragraph(h4::TrIn(ui.lang(), "You have ReHoMM4 {1}.", {H4_VERSION_STRING}), true);
 }
 
 }  // namespace
@@ -1682,7 +1716,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
     busy = e == 1 || i == 1;
   }
 #endif
-  if (g_open && g_settings_tab == 3) {  // the random map got further
+  if (g_open && g_settings_tab == kTabMaps) {  // the random map got further
     const int st = h4::RandomMapSettingsState();
     if (st != g_rm_state) g_panel.Invalidate();
     busy = st == 1;

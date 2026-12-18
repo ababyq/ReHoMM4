@@ -1,6 +1,10 @@
 {
   "name": "Українська",
   "words": {
+  "Map editor": "Редактор карт",
+  "About": "Про програму",
+  "Open the map editor": "Відкрити редактор карт",
+  "You have ReHoMM4 {1}.": "У вас ReHoMM4 {1}.",
     "Downloading": "Завантаження",
     "Cancel": "Скасувати",
     "Download failed": "Не вдалося завантажити",

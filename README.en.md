@@ -72,10 +72,11 @@ be no Android version at all.
   collage of 72 creatures, with buttons and text enlarged for phone touch screens;
 - **Chinese mod support**: 东方卷轴 (EQmod / Equilibris 3.5) loads directly — its
   `8bpp16.fon` Chinese font, a fixed-address mod arena and 60 mod hooks;
-- **Settings panel** from the gear at the top right of the title menu: game language,
-  interface language, scaling, sidebar, renderer, skip intro, trackpad mode, save sync,
-  gamepad, folders — plus tabs for save management, cheat codes (one-tap nwc codes) and
-  the random map generator;
+- **Settings panel** from the gear at the top right of the title menu, in five tabs:
+  **Basics** (game and interface language, scaling, side panels, renderer, skip intro,
+  trackpad mode, gamepad, folders), **Saved games** (save sync and the phone's backup),
+  **Maps** (the map editor, the random map generator, importing maps), **Cheats** (one-tap
+  nwc codes) and **About** (credits, the project's pages, What's new? and the update check);
 - **In-app map editor**: the map button (🗺, left of the gear at the top right of the title
   menu) opens an HTML Canvas page (`editor/`, shipped in the APK assets, sharing the game's
   map folders):

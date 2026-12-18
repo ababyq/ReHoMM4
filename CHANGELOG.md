@@ -2,6 +2,25 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.15
+
+The settings are five tabs now, left to right: the basics, the saved games, the maps (map management: the map editor is its first page, with the random map generator and importing maps), the cheats (moved forward, just before the about) and the about, which now also holds the updates (What's new? and the update check, under the credits and the project's pages).
+
+**New / 新增**
+
+- 设置面板分为五个分页（从左到右）：**基础设置**、**存档管理**、**地图管理**、**金手指**、**关于**。
+  - **地图管理**：第一个分页是「地图编辑器」，点「打开地图编辑器」直接进入本机的地图编辑器窗口；「生成器」与「导入地图」两个分页仍在。
+  - **关于**：制作人员信息（ReHoMM4 移植、中文本地化与数据包、原版游戏版权）与 Ko-fi / 上游项目 / 作者 GitHub 三个链接；**更新**并入本页——「更新内容？」与「检查更新 / 有新版可用」在链接下方，最下面是当前版本；操作完回到关于页。
+  - **金手指**（nwc 秘籍一键输入）前移到「关于」前面。
+  - **基础设置**只保留语言、显示、控制；存档管理的「?」帮助与同步面板返回时回到「存档管理」。
+- 分页按钮的间距收紧，五个分页在中文、英文下都排成一行（更长的语言自动换行）。
+- `h4/ui_text/`：八个语言包补充了 About / Map editor / Open the map editor 等词条，中文包补充了新的说明文字。
+
+**Changes / 变更**
+
+- `h4/src/menu_button_drawn.cpp`：分页枚举（基础 / 存档 / 地图 / 金手指 / 关于）；新增 `BuildEditorPage`，`BuildUpdates` 并入 `BuildAbout`；`ShowTabs`、`BuildSettingsPanel`、`SettingsHeight`、`ShowCheats` 及各面板的返回路径（更新内容、更新检查 → 关于）随之更新；地图分页默认打开「地图编辑器」。
+- `h4/src/app_ui/ui.cpp`：`Ui::Tabs` 的内边距与最小宽度收紧以容纳分页。
+
 ## 0.6.14
 
 The editor's top bar is now the original Windows editor's menu bar — 文件 / 编辑 / 查看 / 工具 / 帮助 — with drop-down menus and check marks, replacing the flat row of buttons. The painting tools added in 0.6.13 are grouped in the original toolbox order, and two help pages document every tool.

@@ -1,6 +1,10 @@
 {
   "name": "Español",
   "words": {
+  "Map editor": "Editor de mapas",
+  "About": "Acerca de",
+  "Open the map editor": "Abrir el editor de mapas",
+  "You have ReHoMM4 {1}.": "Tienes ReHoMM4 {1}.",
     "Downloading": "Descargando",
     "Cancel": "Cancelar",
     "Download failed": "Error en la descarga",

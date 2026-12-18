@@ -1,6 +1,14 @@
 {
  "name": "简体中文",
  "words": {
+ "About": "关于",
+ "Open the map editor": "打开地图编辑器",
+ "You have ReHoMM4 {1}.": "当前版本 ReHoMM4 {1}。",
+ "The map editor edits the game's own maps and new scenarios with the game's terrain, objects, heroes and monsters. It saves them into My Maps, where the game lists them under New game > Scenario.": "地图编辑器用游戏的地形、物体、英雄和怪物来编辑游戏自带的地图和新的剧本。保存到「My Maps」后，在 新游戏 > 剧本 中就能看到它们。",
+ "The map editor is available in the Android app.": "地图编辑器在 Android 版中提供。",
+ "ReHoMM4 is a fan port of Heroes of Might and Magic IV, rebuilt with the x86recomp recompilation runtime.": "ReHoMM4 是《魔法门之英雄无敌 IV》的爱好者移植版，基于 x86recomp 重编译运行时构建。",
+ "Original port and upstream project: evilHazzarD. Chinese localization and data bundle: evilHazzarD.": "原版移植与上游项目：evilHazzarD。中文本地化与数据包：evilHazzarD。",
+ "Heroes of Might and Magic IV and its data are the work of New World Computing and its publishers.": "《魔法门之英雄无敌 IV》及其数据由 New World Computing 及其发行方创作。",
   "Downloading": "正在下载",
   "Cancel": "取消",
   "Download failed": "下载失败",
@@ -368,7 +376,7 @@
   "The saved games copied into the phone's Downloads folder (ReHOMM4).": "把存档复制到手机的 Download 文件夹（ReHOMM4）。",
   "A backup's saved games imported back into the game's saved games' folder.": "把备份的存档导回游戏的存档文件夹。",
   "The game's own generator, as New game > Scenario's Random map button: the panel comes up over the frame, and the map it makes goes into the maps' RandomMaps folder.": "游戏自带的生成器，与新游戏 → 剧本 的『随机地图』按钮相同：面板会浮在画面上，生成的地图放进 maps 的 RandomMaps 文件夹。",
-  "Maps": "地图",
+  "Maps": "地图管理",
   "Import map": "导入地图",
   "Import maps (.h4c files) into the game's maps' folder: New game > Scenario lists them.": "将地图（.h4c 文件）导入游戏的地图文件夹：新游戏 → 剧情 中会列出。",
   "Import map files…": "导入地图文件…",
