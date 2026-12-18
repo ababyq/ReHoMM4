@@ -630,6 +630,7 @@ void KeepStartArgs(int argc, char** argv);
 
 namespace recomp::gen {
 void RefreshRandomMapOverlay(Ctx&);
+void SetTestMap(const char* name);
 }
 
 #if defined(_WIN32) && !defined(H4_MOBILE)
@@ -734,6 +735,11 @@ int main(int argc, char** argv) {
 #else
       setenv("H4_TEST_INPUT", argv[i] + 13, 1);
 #endif
+      for (int k = i; k + 1 < argc; k++) argv[k] = argv[k + 1];
+      argc--, i--;
+    } else if (!std::strncmp(argv[i], "--test-map=", 11)) {
+      // The editor's ▶ 测试 (EditorActivity.java): the map saved in My Maps to start and play.
+      recomp::gen::SetTestMap(argv[i] + 11);
       for (int k = i; k + 1 < argc; k++) argv[k] = argv[k + 1];
       argc--, i--;
     }

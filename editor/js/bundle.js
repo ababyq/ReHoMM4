@@ -1170,10 +1170,42 @@ function fitView() {
   S.fitD = d; S.d = d;
   S.ox = W / 2 - ((G.umin + G.umax + 2) / 2) * d;
   S.oy = H / 2 - ((G.vmin + G.vmax + 2) / 4) * d;
+  syncZoomUI();
 }
 
-function minD() { return Math.max(1.5, S.fitD * 0.45); }
-function maxD() { return Math.max(70, S.fitD * 3); }
+// 底部缩放条：50%–400%（100% = 适应窗口，即 fitView 的 d），每 25% 一个刻度。
+const ZOOM_MIN = 50, ZOOM_MAX = 400, ZOOM_STEP = 25;
+function clampPct(p) { return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, p)); }
+function zoomPct() { return S.fitD ? (S.d / S.fitD) * 100 : 100; }
+function minD() { return Math.max(0.8, (S.fitD || 1) * ZOOM_MIN / 100); }
+function maxD() { return Math.max(4, (S.fitD || 1) * ZOOM_MAX / 100); }
+
+function syncZoomUI() {
+  const fill = $('zoom-fill');
+  if (!fill) return;
+  const pct = Math.round(clampPct(zoomPct()));
+  const f = ((pct - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) * 100;
+  fill.style.width = f.toFixed(2) + '%';
+  const thumb = $('zoom-thumb');
+  if (thumb) thumb.style.left = f.toFixed(2) + '%';
+  const label = $('zoom-pct');
+  if (label) label.textContent = pct + '%';
+  const tr = $('zoom-track');
+  if (tr) { tr.setAttribute('aria-valuenow', String(pct)); tr.setAttribute('aria-valuetext', pct + '%'); }
+}
+
+// Sets the zoom to pct% of the fit (100 = fitView's d), keeping the map point at (px, py) (stage CSS
+// pixels; default the stage centre) where it is: the zoom bar and its 回到 100% button.
+function setZoomPct(pct, px, py) {
+  if (!S.doc || !(S.fitD > 0)) return;
+  pct = clampPct(+pct || 0);
+  const d1 = Math.max(0.05, S.fitD * pct / 100);
+  const cx = px === undefined ? (canvas.clientWidth || 800) / 2 : px;
+  const cy = py === undefined ? (canvas.clientHeight || 600) / 2 : py;
+  if (!(S.d > 0)) S.d = d1;
+  else if (Math.abs(d1 - S.d) > 1e-9) { zoomAt(cx, cy, d1 / S.d); return; }
+  syncZoomUI();
+}
 
 function zoomAt(px, py, factor) {
   const d0 = S.d;
@@ -1183,6 +1215,7 @@ function zoomAt(px, py, factor) {
   S.ox = px - (px - S.ox) * k;
   S.oy = py - (py - S.oy) * k;
   S.d = d1;
+  syncZoomUI();
   requestRender();
 }
 
@@ -2148,10 +2181,11 @@ async function fallbackDownload(name) {
   toast('已下载：' + name + '.h4c');
 }
 
-async function saveMapWithName(name, overwrite) {
+// true when saved; false on failure or when the overwrite question is up (then onSaved runs after it is answered).
+async function saveMapWithName(name, overwrite, onSaved) {
   try {
-    if (!S.doc) return;
-    if (!HAS_BRIDGE) { await fallbackDownload(name); return; }
+    if (!S.doc) return false;
+    if (!HAS_BRIDGE) { await fallbackDownload(name); if (onSaved) onSaved(name); return true; }
     const doc = S.doc;
     if (doc.rules.name.text !== name && !doc._keepInternalName) { /* keep internal map name unchanged on rename-free save */ }
     const bytes = await saveH4c(doc);
@@ -2160,20 +2194,22 @@ async function saveMapWithName(name, overwrite) {
     if (r && r.ok) {
       S.path = r.path || null; S.saveName = name; S.builtin = false; S.dirty = false; S.mapsLoaded = false;
       closeDialog(); updateTitle();
-    toast('已保存到「My Maps」：' + name + '.h4c');
-      return;
+      toast('已保存到「My Maps」：' + name + '.h4c');
+      if (onSaved) onSaved(name);
+      return true;
     }
     if (r && r.exists && !overwrite) {
-      confirmDialog('覆盖已有地图？', `地图目录里已有一张名为 “${name}” 的地图，覆盖后原文件将被替换。`, '覆盖保存', () => { saveMapWithName(name, true); }, true);
-      return;
+      confirmDialog('覆盖已有地图？', `地图目录里已有一张名为 “${name}” 的地图，覆盖后原文件将被替换。`, '覆盖保存', () => { saveMapWithName(name, true, onSaved); }, true);
+      return false;
     }
     throw new Error((r && r.error) || '保存失败');
   } catch (e) {
     toast('保存失败：' + packError(e), true);
+    return false;
   }
 }
 
-function saveAsDialog() {
+function saveAsDialog(onSaved) {
   if (!S.doc) return;
   const name0 = S.saveName || stripExt(S.doc.rules.name.text || '') || '新剧本地图';
   showDialog(`
@@ -2186,7 +2222,7 @@ function saveAsDialog() {
   $('sv-ok').addEventListener('click', async () => {
     let name = ($('sv-name').value || '').trim().replace(/[\\/:*?"<>|]/g, '_').replace(/\.h4c$/i, '');
     if (!name) { toast('请输入文件名', true); return; }
-    await saveMapWithName(name, false);
+    await saveMapWithName(name, false, onSaved);
   });
 }
 
@@ -2195,6 +2231,30 @@ async function doSave() {
   if (!HAS_BRIDGE) { saveAsDialog(); return; }
   if (S.saveName && !S.builtin) { await saveMapWithName(S.saveName, true); }
   else saveAsDialog();
+}
+
+/* ================================================================ 测试地图（实机加载） */
+
+// ▶ 测试: the map is saved to My Maps, then the app restarts with --test-map=<name>: the game
+// itself is driven through its New Game > Scenario list (My Maps > the map > Next > Start) by
+// driven by h4/src/resolution.cpp's TestMapTick, so the map is played by the real game code.
+async function startTestMap(name) {
+  try {
+    const r = await bridgeCall('testMap', { name });
+    if (r && r.ok) { toast('正在游戏里加载「' + (r.name || name) + '」…'); return; }
+    toast('测试失败：' + ((r && r.error) || '未知错误'), true);
+  } catch (e) { toast('测试失败：' + packError(e), true); }
+}
+
+async function testMap() {
+  if (!S.doc) { toast('先打开或新建一张地图', true); return; }
+  if (!HAS_BRIDGE) { toast('要在游戏里测试地图，请在游戏内打开编辑器', true); return; }
+  if (S.builtin || !S.saveName) { saveAsDialog((name) => startTestMap(name)); return; }
+  if (S.dirty) {
+    const ok = await saveMapWithName(S.saveName, true);
+    if (!ok) return;
+  }
+  await startTestMap(S.saveName);
 }
 
 /* ================================================================ toolbar / init */
@@ -2214,13 +2274,66 @@ function applySelOwnerFromBox(color) {
   changeOwner(color);
 }
 
+// Bottom zoom bar: ticks every 25% (50..400), a finger drag (pointer events) or a tap sets the zoom
+// (setZoomPct keeps the stage centre fixed), Home / 回到 100% = fitView again.
+function bindZoomBar() {
+  const tr = $('zoom-track');
+  if (!tr) return;
+  const ticks = $('zoom-ticks');
+  if (ticks && !ticks.childElementCount) {
+    for (let p = ZOOM_MIN; p <= ZOOM_MAX; p += ZOOM_STEP) {
+      const t = document.createElement('i');
+      t.style.left = (((p - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) * 100).toFixed(3) + '%';
+      if (p % 100 === 0) t.className = 'major';
+      ticks.appendChild(t);
+    }
+  }
+  const pctAt = (clientX) => {
+    const r = tr.getBoundingClientRect();
+    const f = clamp((clientX - r.left) / Math.max(1, r.width), 0, 1);
+    return ZOOM_MIN + f * (ZOOM_MAX - ZOOM_MIN);
+  };
+  let dragId = null;
+  tr.addEventListener('pointerdown', (e) => {
+    if (!S.doc) return;
+    e.preventDefault();
+    dragId = e.pointerId;
+    try { tr.setPointerCapture(e.pointerId); } catch (_) { /* older WebView */ }
+    setZoomPct(pctAt(e.clientX));
+  });
+  tr.addEventListener('pointermove', (e) => {
+    if (dragId !== e.pointerId || !S.doc) return;
+    e.preventDefault();
+    setZoomPct(pctAt(e.clientX));
+  });
+  const end = (e) => {
+    if (dragId !== e.pointerId) return;
+    dragId = null;
+    try { tr.releasePointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+  };
+  tr.addEventListener('pointerup', end);
+  tr.addEventListener('pointercancel', end);
+  tr.addEventListener('keydown', (e) => {
+    if (!S.doc) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { setZoomPct(Math.round(zoomPct() / ZOOM_STEP) * ZOOM_STEP - ZOOM_STEP); e.preventDefault(); }
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { setZoomPct(Math.round(zoomPct() / ZOOM_STEP) * ZOOM_STEP + ZOOM_STEP); e.preventDefault(); }
+    else if (e.key === 'Home') { fitView(); requestRender(); e.preventDefault(); }
+  });
+  $('zoom-reset').addEventListener('click', () => {
+    if (!S.doc) return;
+    fitView(); requestRender();
+  });
+  syncZoomUI();
+}
+
 function bindEvents() {
   // top bar
   $('btn-open').addEventListener('click', openMapDialog);
   $('btn-new').addEventListener('click', newMapDialog);
   $('btn-props').addEventListener('click', propsDialog);
   $('btn-save').addEventListener('click', doSave);
-  $('btn-saveas').addEventListener('click', saveAsDialog);
+  $('btn-saveas').addEventListener('click', () => saveAsDialog());
+  $('btn-test').addEventListener('click', testMap);
   $('btn-undo').addEventListener('click', undo);
   $('btn-redo').addEventListener('click', redo);
   $('btn-exit').addEventListener('click', () => {
@@ -2351,10 +2464,8 @@ function bindEvents() {
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // hud
-  $('zoom-in').addEventListener('click', () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1.3));
-  $('zoom-out').addEventListener('click', () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1 / 1.3));
-  $('zoom-fit').addEventListener('click', () => { fitView(); requestRender(); });
+  // bottom zoom bar
+  bindZoomBar();
 
   window.addEventListener('resize', () => {
     if (S.doc) { fitView(); requestRender(); }
@@ -2362,7 +2473,7 @@ function bindEvents() {
 }
 
 // Dev/test hook: lets the automated UI smoke test inspect state without reaching into the closure.
-window.__h4editor = { S, fitView, requestRender, TOKEN: 'H4EDITOR', PAL_PAGE };
+window.__h4editor = { S, fitView, requestRender, TOKEN: 'H4EDITOR', PAL_PAGE, setZoomPct, zoomPct, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP };
 
 function init() {
   buildPalette();

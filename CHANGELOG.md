@@ -2,6 +2,33 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.12
+
+The first-run import page gets the bestiary backdrop and larger buttons and text for phones; the
+editor's icon is a map now, its bottom carries a zoom bar, and a scenario can be tested by the
+game itself: 测试 saves the map to My Maps and restarts the app into New Game > Scenario, which
+loads and plays the map with the real game code.
+
+**New / 新增**
+
+- 导入游戏页面（首次启动的安装器）重新排版：背景是 72 个生物的图鉴拼图（从游戏 `.h4r` 的战斗
+  精灵切出：`editor/tools/extract_bestiary.py` → `editor/art/bestiary.webp`，再由
+  `editor/tools/make_install_bg.py` 生成内嵌的 `h4/art/install_bg.h4bg`），标题、说明和
+  四个按钮放大并加上阴影，手机屏幕上也看得清、按得准；语言选择和原来的功能不变。
+- 主菜单图标行的编辑器图标换成 🗺（`NotoSansSymbols2-Subset.ttf` 加入 U+1F5FA）。
+- 编辑器底部缩放条：50%–400%，每 25% 一个刻度（100/200/300/400 长刻度），手指拖动连续
+  缩放并显示当前百分比，「100%」按钮回到适应屏幕大小。
+- 「▶ 测试」按钮：把当前地图保存到 My Maps 后重启应用（`--test-map=<文件名>`），游戏按自己的
+  「新游戏 → 剧本 → My Maps → 该地图 → 下一个 → 开始」流程载入并开始这张图，直接实机试玩；
+  日志有 `h4: test map:` 行。
+
+**Changes / 变更**
+
+- 编辑器工具栏顺序：打开、新建、属性、保存、另存为、撤销、重做、▶ 测试。
+- `editor/tools/`：新增 `extract_bestiary.py`（战斗精灵与图鉴背景）和 `make_install_bg.py`
+  （图鉴 → 内嵌背景，调色板 + zlib）；`.h4r` 素材仍然不入库，构建前按 `editor/README.md`
+  重新生成。
+
 ## 0.6.11
 
 The map editor now draws the map with the original game's artwork instead of coloured diamonds

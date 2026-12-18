@@ -1,6 +1,6 @@
 # 应用内地图编辑器（ReHoMM4）
 
-主菜单右上角的 ✎ 按钮打开它：`EditorActivity`（`platforms/android/.../EditorActivity.java`）
+主菜单右上角的 🗺 按钮打开它：`EditorActivity`（`platforms/android/.../EditorActivity.java`）
 用一个全屏 WebView 加载 APK assets 里的 `editor/` 页面，页面用 HTML + Canvas 2D 绘制
 《英雄无敌 IV》的剧本地图（`.h4c`）。同一套文件也能直接在电脑浏览器里打开（此时没有
 `window.H4E` 桥，改用文件选择框读/存本地 `.h4c`）。
@@ -13,20 +13,27 @@
   编码结果与官方 EQmod 地图逐字节一致（655 张全过，见下）。
 - `js/app.js`：编辑器本体——等距 2:1 菱形画布渲染、选择/地形/对象/擦除模式、对象目录
   与搜索（每页 40 项，底部固定分页栏：共 N 项 · 第 x/y 页 + 首页/上一页/下一页/末页；搜索、
-  清空、切分类回到第 1 页）、属性对话框、新建/打开/另存、撤销重做、双指缩放平移、脏标记与退出确认、
-  保存（`H4E` 桥）与浏览器回退。
+  清空、切分类回到第 1 页）、属性对话框、新建/打开/另存、撤销重做、双指缩放平移、底部
+  缩放条（50%–400%，25% 一格的刻度，拖动缩放，显示百分比，「100%」一键适应屏幕）、
+  脏标记与退出确认、保存（`H4E` 桥）与浏览器回退、以及「▶ 测试」（保存后实机加载，见下）。
 - `data/catalog.js`：对象目录，由 `tools/mine_catalog.mjs` 从官方 EQmod 地图语料里
   挖掘生成（2360 个模型、类型/分类/占地、可设归属的模型、军队体模板等）。
 - `art/`：原版冒险地图的画面素材（不入库，由 `tools/extract_art.py` 从游戏的 `.h4r`
   资源包切出）：`terr/<地形资源>.<1|2>.webp` 是 64×32 的地形元图块（61 张，水/草/沙/雪/
   岩浆/地下/魔法地形/河流/道路等），`obj/<序号>.webp` 是 2358 个对象的原版冒险地图
   小人/城镇/矿山等精灵图（按 `adv_object.<模型名>.h4d` 的图层合成），`manifest.js` 记录
-  地形键与「模型名 → 精灵图文件 + 锚点/占地」的对照。共约 10 MB。
+  地形键与「模型名 → 精灵图文件 + 锚点/占地」的对照。共约 10 MB。`bestiary.webp` 是
+  72 个生物的图鉴拼图（`extract_bestiary.py`），给首次启动的导入页当背景。
+- `tools/make_install_bg.py`：`art/bestiary.webp` → `h4/art/install_bg.h4bg`（1600×1000
+  调色板 + zlib，262 KB；**不入库**，CMake 配置前要先跑它），由 `h4/cmake/install_bg.cmake`
+  转成 `install_bg.inc` 编进 `h4/src/install/installer.cpp` 的导入页背景。
 - `js/bundle.js`：`js/h4c.js` + `js/app.js` 拼成的单文件（WebView 里 `file://` 下 ES
   module 被 CORS 拦截）；APK 打包时拷的是它。改完 `js/*.js` 要重新 `bundle`。
 - `tools/`：`bundle.mjs`（拼 bundle）、`mine_catalog.mjs`（重建目录）、`roundtrip.mjs`
   （格式往返测试）、`ui_test.mjs`（无头 Chrome/Edge 的端到端 UI 测试，带 H4E 桥模拟）、
-  `extract_art.py`（切原版素材）、`art_preview.mjs`（无头浏览器打开真实地图截图预览）。
+  `extract_art.py`（切原版素材）、`extract_bestiary.py`（切 72 个生物的战斗精灵并拼成图鉴
+  背景）、`make_install_bg.py`（图鉴 → 导入页内嵌背景）、`art_preview.mjs`（无头浏览器
+  打开真实地图截图预览）。
 
 ## 常用命令（Node 18+，本机在 `D:\Program Files\nodejs\node.exe`）
 
@@ -37,8 +44,14 @@ node tools/roundtrip.mjs <官方地图目录>      # 解码再编码，对象体
 node tools/mine_catalog.mjs <官方地图目录>   # 重建 data/catalog.js（约 20 秒）
 node tools/ui_test.mjs <官方地图目录>        # 无头浏览器 UI 冒烟测试（需 Chrome 或 Edge）
 python tools/extract_art.py                  # 重新切原版素材 → editor/art（约 40 秒；需 Pillow 的 WebP）
+python tools/extract_bestiary.py             # 切 72 个生物的战斗精灵 → editor/art/bestiary.webp
+python tools/make_install_bg.py              # 图鉴 → h4/art/install_bg.h4bg（CMake 配置/编译前必需）
 node tools/art_preview.mjs <某张地图.h4c> <输出.png>   # 截一张真实地图的编辑器画面
 ```
+
+重新生成素材的顺序：`extract_art.py` → `extract_bestiary.py` → `make_install_bg.py` →
+`bundle.mjs`，然后再配置/编译 `h4`（CMake 读 `h4/art/install_bg.h4bg`，缺了会报错提示跑
+`make_install_bg.py`；打包脚本拷 `editor/art/`）。
 
 `extract_art.py` 默认读 `E:\Game\windows\Heroes4 EQmod\Data`（`--data` 可改目录）：从
 `heroes4.h4r` / `x2.h4r` / `storm.h4r` / `equi.h4r` / `new_mod.h4r` 等资源包里读
@@ -54,7 +67,18 @@ node tools/art_preview.mjs <某张地图.h4c> <输出.png>   # 截一张真实�
 - `platforms/android/app/src/main/java/games/hazzard/heroes4/EditorActivity.java`：
   WebView、沉浸式全屏、输入法底边距、`@JavascriptInterface` 的 `H4E` 桥。
 - 桥方法：`listMaps`（玩家地图目录 + 游戏自带地图目录）、`readFile`、`saveMap`（写
-  `…/files/player/data/h4/install/maps/My Maps/<名字>.h4c`）、`exit`。
+  `…/files/player/data/h4/install/maps/My Maps/<名字>.h4c`）、`testMap`（把 My Maps 里的
+  地图交给游戏实机加载，见下）、`exit`。
+- 「▶ 测试」：页面先把当前地图存到 My Maps（有未保存修改会先保存；新地图/自带地图先弹
+  另存对话框），再调 `testMap`；`EditorActivity` 过 450 ms 启动 `RestartActivity`（它把
+  `--test-map=<文件名>` 作为 `args` 交给新的 `HeroesActivity` 进程），重启后
+  `h4/src/main.cpp` 把 `--test-map=` 交给 `h4/src/resolution.cpp` 的 `SetTestMap`，其
+  `TestMapTick`（在消息循环每轮由 `RefreshRandomMapOverlay` 调用）用运行时的
+  `kTestPointer` 合成点击（与手指触摸同一条指针路径，1280×1024 布局的客户区坐标）：
+  主菜单「新游戏」→ 弹出菜单「剧本」→ 把剧本列表指到 `C:\Heroes4\maps\My Maps\` 并重新
+  读取、选中 `<文件名>.h4c`、让列表滚到它并重画 → 「下一个」→「开始」。之后游戏用自己
+  的规则载入并开始这张图（日志有 `h4: test map:` 开头的行，出现 `in the game` 即进入
+  冒险地图画面；中途打开或开始失败会打印原因）。所以测的是真实的载入/游玩流程。
 - 保存位置固定在玩家地图目录下的 `My Maps` 子文件夹。游戏“新游戏 → 剧本”的列表会把
   这个文件夹显示为 `[My Maps]`（字母开头的文件夹排在自带的中文文件夹前面，一眼能看到），
   点进去就是编辑器保存的剧本。文件夹名用 ASCII：游戏把文件名当自己的 GBK 字节显示，而
@@ -64,11 +88,20 @@ node tools/art_preview.mjs <某张地图.h4c> <输出.png>   # 截一张真实�
 - 游戏每次打开“新游戏 → 剧本”都会重新读地图目录（实测：启动后新建的文件夹/地图在随后
   打开的列表里立刻出现），编辑器里保存的地图回到游戏后直接出现在“新游戏 → 剧本 →
   `[My Maps]`”里，不用重启。
-- 主菜单图标在 `h4/src/menu_button_drawn.cpp`（`H4_EDITOR`，词条 `Editor` 在
+- 主菜单图标在 `h4/src/menu_button_drawn.cpp`（`H4_EDITOR`，图标 🗺，词条 `Editor` 在
   `h4/ui_text/zh.json`）；`H4E` 回调由 `h4/src/menu_button_android.cpp` 的
   `h4::native::OpenEditor` 接到 `HeroesActivity.h4OpenEditor()`。
 - 打包脚本 `platforms/android/package_apk2.sh` 把 `index.html`、`style.css`、
   `js/bundle.js`、`data/catalog.js`、`art/` 拷进 APK 的 `assets/editor/`。
+
+## 导入页面（安装器）
+
+`h4/src/install/installer.cpp`（首次启动、游戏数据还没装时的页面）用图鉴拼图当背景：
+`h4/art/install_bg.h4bg` 由 `h4/cmake/install_bg.cmake` 转成 `install_bg.inc` 编进
+`installer.cpp`（1600×1000 的调色板图 + zlib，按安全区缩放居中铺满，背景线性压暗让文字
+清楚），标题、说明和四个按钮放大并加阴影，按钮高度和间距随字号走；语言选择和原有功能
+不变。`H4_INSTALL_DEBUG` 可让安装器在已有游戏数据的目录里单独显示以便测试
+（`--install-auto` 等选项见 `main.cpp`）。
 
 ## 已知限制
 

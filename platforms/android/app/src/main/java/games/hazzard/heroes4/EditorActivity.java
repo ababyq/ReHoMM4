@@ -1,6 +1,7 @@
 package games.hazzard.heroes4;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.os.Build;
 import android.os.Bundle;
@@ -179,6 +180,7 @@ public class EditorActivity extends Activity {
                 if ("listMaps".equals(method)) payload = listMaps();
                 else if ("readFile".equals(method)) payload = readFile(args);
                 else if ("saveMap".equals(method)) payload = saveMap(args);
+                else if ("testMap".equals(method)) payload = testMap(args);
                 else if ("exit".equals(method)) payload = new JSONObject().put("ok", true);
                 else throw new Exception("未知操作: " + method);
             } catch (Exception e) {
@@ -367,6 +369,33 @@ public class EditorActivity extends Activity {
             throw new Exception("无法写入地图文件");
         }
         return new JSONObject().put("ok", true).put("path", target.getAbsolutePath()).put("name", name);
+    }
+
+    // ▶ 测试: the map (already saved in My Maps by the page) is started in the game: the app
+    // restarts in a fresh process with --test-map=<name>, which the game's own New Game > Scenario
+    // flow plays (resolution.cpp: TestMapTick), so the map is tested by the real game code.
+    private JSONObject testMap(JSONObject args) throws Exception {
+        final String name = SafeName(args.optString("name", ""));
+        if (name.isEmpty()) throw new Exception("文件名不能为空");
+        final File target = new File(ownDir, name + ".h4c");
+        if (!target.isFile()) throw new Exception("My Maps 里还没有 " + name + ".h4c，先保存");
+        final String arg = "--test-map=" + name;
+        Log.i("H4Editor", "testMap " + arg);
+        final WebView w = web;
+        if (w != null) {
+            w.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    Intent i = new Intent(EditorActivity.this, RestartActivity.class);
+                    i.putExtra("pid", android.os.Process.myPid());
+                    i.putExtra("args", arg);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                    finish();
+                }
+            }, 450);  // the toast and the answer get out first
+        }
+        return new JSONObject().put("ok", true).put("name", name);
     }
 
     // A file name for the maps' folder: no path separators or other characters the file system

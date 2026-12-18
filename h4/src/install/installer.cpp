@@ -26,6 +26,7 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include <atomic>
 #include <cmath>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -35,6 +36,7 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include <thread>
 #include <utility>
 #include <vector>
+#include <zlib.h>
 
 #include "app_ui/text.h"  // the app's font (with Chinese), for the installer's own words
 #include "install/gog.h"
@@ -44,6 +46,7 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include "install/platform.h"
 #include "install/task.h"
 #include "install/zip.h"
+#include "install_bg.inc"  // the bestiary backdrop: h4/art/install_bg.h4bg (cmake/install_bg.cmake)
 #include "ui_text.h"
 
 namespace h4::install {
@@ -61,6 +64,7 @@ struct Button {
   SDL_FRect r{};
   std::string label;
   int id = 0;
+  int style = 0;  // 0 a plain button, 1 the main action (gold), 2 a quiet one
 };
 
 struct Ui {
@@ -71,6 +75,7 @@ struct Ui {
   std::vector<Button> buttons;
   std::string lang = "en";  // the interface's language when none is chosen (ui_text.h)
   std::map<std::string, SDL_Texture*> tex;  // words drawn, by their scale (Text)
+  SDL_Texture* bg = nullptr;  // the bestiary backdrop (kInstallBg), cover-fit behind the page
 
   float Ch() const { return 8 * s; }    // character cell
   void Measure() {
@@ -108,15 +113,69 @@ struct Ui {
     s = std::max(2.0f, std::round(h / 360.0f));
     if (safe.w > 64 * Ch()) safe = {safe.x + (safe.w - 64 * Ch()) / 2, safe.y, 64 * Ch(), safe.h};
 #else
-    // ...and at least 34 lines down (a phone on its side: the menu's buttons in sight). The
-    // largest scale that fits both, if smaller; at least 2 where 2 fits (else 1).
-    const float fit = std::max(1.0f, std::floor(std::min(safe.w / (42 * 8.0f), safe.h / (34 * 8.0f))));
-    s = std::max(std::min(2.0f, fit), std::min(std::round(10.0f * scale / 8.0f), fit));
+    // Big words and buttons on a phone: one line of text about 1/16 of the screen's height (5 on a
+    // 1080-pixel side, 7 on a tablet's 1904), and a line of text at most ~30 characters across
+    // (a narrower screen wraps more; a page taller than the screen scrolls).
+    (void)scale;
+    s = std::clamp(std::round(std::min(safe.h / 200.0f, safe.w / 260.0f)), 2.0f, 7.0f);
 #endif
     const float m = 1.5f * Ch();
     safe = {safe.x + m, safe.y + m, safe.w - 2 * m, safe.h - 2 * m};
   }
-  void Color(uint8_t r, uint8_t g, uint8_t b) { SDL_SetRenderDrawColor(ren, r, g, b, 255); }
+  void Color(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) { SDL_SetRenderDrawColor(ren, r, g, b, a); }
+  // An outline `t` pixels thick inside r.
+  void Frame(const SDL_FRect& r, float t) {
+    SDL_FRect top{r.x, r.y, r.w, t};
+    SDL_FRect bot{r.x, r.y + r.h - t, r.w, t};
+    SDL_FRect left{r.x, r.y + t, t, r.h - 2 * t};
+    SDL_FRect right{r.x + r.w - t, r.y + t, t, r.h - 2 * t};
+    SDL_RenderFillRect(ren, &top);
+    SDL_RenderFillRect(ren, &bot);
+    SDL_RenderFillRect(ren, &left);
+    SDL_RenderFillRect(ren, &right);
+  }
+  // The background: the bestiary collage (h4/art/install_bg.h4bg: "H4BG", u16 w, u16 h, u16 colours,
+  // RGB triples, zlib palette indices), decoded once with zlib into a texture and drawn cover-fit
+  // over the window, dimmed so the page's words read over it.
+  void MakeBg() {
+    if (bg || !ren) return;
+    const unsigned char* d = kInstallBg;
+    const size_t n = sizeof kInstallBg;
+    if (n < 12 || std::memcmp(d, "H4BG", 4) != 0) return;
+    const int bw = d[4] | (d[5] << 8), bh = d[6] | (d[7] << 8), nc = d[8] | (d[9] << 8);
+    const size_t zoff = 10 + size_t(nc) * 3;
+    if (bw < 1 || bh < 1 || nc < 1 || zoff >= n) return;
+    std::vector<uint8_t> idx(size_t(bw) * size_t(bh));
+    uLongf len = uLongf(idx.size());
+    if (uncompress(idx.data(), &len, d + zoff, uLongf(n - zoff)) != Z_OK || len != idx.size()) return;
+    std::vector<uint32_t> px(idx.size());
+    for (size_t i = 0; i < idx.size(); i++) {
+      const unsigned char* c = d + 10 + size_t(idx[i]) * 3;
+      px[i] = 0xFF000000u | (uint32_t(c[2]) << 16) | (uint32_t(c[1]) << 8) | uint32_t(c[0]);
+    }
+    bg = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, bw, bh);
+    if (!bg) return;
+    SDL_SetTextureBlendMode(bg, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(bg, SDL_SCALEMODE_LINEAR);
+    SDL_UpdateTexture(bg, nullptr, px.data(), bw * 4);
+  }
+  void DrawBg() {
+    MakeBg();
+    if (!bg) return;
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(bg, &tw, &th);
+    if (tw < 1 || th < 1) return;
+    const float k = std::max(w / tw, h / th);
+    const float sw = w / k, sh = h / k;
+    const SDL_FRect src{(tw - sw) / 2, (th - sh) / 2, sw, sh};
+    const SDL_FRect dst{0, 0, w, h};
+    SDL_RenderTexture(ren, bg, &src, &dst);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(ren, 9, 8, 14, 120);
+    const SDL_FRect all{0, 0, w, h};
+    SDL_RenderFillRect(ren, &all);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+  }
   // The interface's words (ui_text.h: h4/ui_text/<code>.json) in the language chosen in the
   // settings, else `lang` (English before any is chosen; this fork's default is Chinese).
   std::string T(const char* english) const {
@@ -129,21 +188,23 @@ struct Ui {
   }
   // The app font's size for a line of this scale (drawing it at the same height as the old cell).
   int WriterSize(float k) const { return std::max(1, int(std::lround(Ch() * k / 1.1f))); }
-  int TextW(const std::string& t, float k = 1) const {
+  int TextW(const std::string& t, float k = 1, bool bold = false) const {
     if (t.empty()) return 0;
-    return h4::app_ui::Writer(WriterSize(k), lang).Width(t);
+    return h4::app_ui::Writer(WriterSize(k), lang, bold).Width(t);
   }
+  int TextH(float k = 1, bool bold = false) const { return h4::app_ui::Writer(WriterSize(k), lang, bold).Height(); }
   // Text at (x, y) in pixels, scale `k` times the base scale: the app's own font (with Chinese), in
-  // the colour Color() set last, drawn once per word into a texture.
-  void Text(float x, float y, const std::string& t, float k = 1) {
+  // the colour Color() set last, drawn once per word into a texture, with a soft shadow under it so
+  // it reads over the picture behind the page too.
+  void Text(float x, float y, const std::string& t, float k = 1, bool bold = false) {
     if (t.empty()) return;
-    const std::string key = std::to_string(int(std::lround(k * 100))) + ": " + t;
+    const std::string key = std::string(bold ? "b" : "r") + std::to_string(int(std::lround(k * 100))) + ": " + t;
     SDL_Texture* tx = nullptr;
     auto it = tex.find(key);
     if (it != tex.end()) {
       tx = it->second;
     } else {
-      h4::app_ui::Writer w(WriterSize(k), lang);
+      h4::app_ui::Writer w(WriterSize(k), lang, bold);
       const int iw = w.Width(t), ih = w.Height();
       if (iw < 1 || ih < 1) return;
       std::vector<uint32_t> px(size_t(iw) * size_t(ih), 0u);
@@ -156,14 +217,20 @@ struct Ui {
     }
     uint8_t r = 255, g = 255, b = 255, a = 255;
     SDL_GetRenderDrawColor(ren, &r, &g, &b, &a);
-    SDL_SetTextureColorMod(tx, r, g, b);
     float tw = 0, th = 0;
     SDL_GetTextureSize(tx, &tw, &th);
+    const float sh = std::max(1.0f, Ch() * 0.05f);
+    SDL_SetTextureColorMod(tx, 8, 7, 12);
+    SDL_SetTextureAlphaMod(tx, 150);
+    const SDL_FRect sdst{x + sh, y + sh * 1.25f, tw, th};
+    SDL_RenderTexture(ren, tx, nullptr, &sdst);
+    SDL_SetTextureAlphaMod(tx, 255);
+    SDL_SetTextureColorMod(tx, r, g, b);
     const SDL_FRect dst{x, y, tw, th};
     SDL_RenderTexture(ren, tx, nullptr, &dst);
   }
-  void Centered(float y, const std::string& t, float k = 1) {
-    Text(safe.x + (safe.w - float(TextW(t, k))) / 2, y, t, k);
+  void Centered(float y, const std::string& t, float k = 1, bool bold = false) {
+    Text(safe.x + (safe.w - float(TextW(t, k, bold))) / 2, y, t, k, bold);
   }
   int Columns(float k = 1) const { return std::max(10, int(safe.w / (Ch() * k))); }
   // Lines of `t` wrapped to the safe area's width (after a space; a word too long for a line, and
@@ -212,28 +279,59 @@ struct Ui {
   float Paragraph(float y, const std::string& t, float k = 1) {
     for (const std::string& l : Wrap(t, k)) {
       Centered(y, l, k);
-      y += Ch() * k * 1.5f;
+      y += Ch() * k * 1.45f;
     }
     return y;
   }
-  void AddButton(int id, float y, const std::string& label, float width_chars = 0) {
+  // A button `width_chars` wide at y (centred in the safe area): 0 plain, 1 the main action (gold),
+  // 2 a quiet one. Returns the y below it.
+  float AddButton(int id, float y, const std::string& label, float width_chars = 0, int style = 0) {
     const std::string l = T(label.c_str());
-    const float lw = std::max(Ch(), float(TextW(l)));
+    const float lw = std::max(Ch(), float(TextW(l, 1, true)));
     const float bw = std::min(safe.w, (width_chars ? width_chars : lw / Ch() + 6) * Ch());
-    const float bh = Ch() * 3.2f;
-    Button b{{safe.x + (safe.w - bw) / 2, y, bw, bh}, l, id};
+    const float bh = Ch() * 3.3f;
+    Button b{{safe.x + (safe.w - bw) / 2, y, bw, bh}, l, id, style};
     buttons.push_back(b);
+    return y + bh;
   }
   void DrawButtons() {
     for (const Button& b : buttons) {
-      Color(70, 52, 22);
-      SDL_RenderFillRect(ren, &b.r);
-      Color(214, 172, 86);
-      SDL_RenderRect(ren, &b.r);
-      SDL_FRect in{b.r.x + 2, b.r.y + 2, b.r.w - 4, b.r.h - 4};
-      SDL_RenderRect(ren, &in);
-      Color(250, 236, 200);
-      Text(b.r.x + (b.r.w - float(TextW(b.label))) / 2, b.r.y + (b.r.h - float(TextW("A"))) / 2, b.label);
+      // a shadow below the button lifts it off the picture
+      SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+      SDL_SetRenderDrawColor(ren, 0, 0, 0, 120);
+      const SDL_FRect sh{b.r.x + 1, b.r.y + std::max(3.0f, Ch() * 0.12f), b.r.w, b.r.h};
+      SDL_RenderFillRect(ren, &sh);
+      SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+      const float ty = b.r.y + (b.r.h - float(TextH(1, true))) / 2;
+      const float tx = b.r.x + (b.r.w - float(TextW(b.label, 1, true))) / 2;
+      if (b.style == 1) {  // the main action: gold with dark words
+        Color(214, 172, 86);
+        SDL_RenderFillRect(ren, &b.r);
+        Color(255, 233, 166);
+        Frame(b.r, std::max(2.0f, Ch() * 0.075f));
+        Color(255, 247, 214);
+        const SDL_FRect hi{b.r.x + 5, b.r.y + 5, b.r.w - 10, std::max(1.0f, Ch() * 0.08f)};
+        SDL_RenderFillRect(ren, &hi);
+        Color(46, 31, 12);
+        Text(tx, ty, b.label, 1, true);
+      } else if (b.style == 2) {  // quiet: dark, dim border
+        Color(26, 24, 36);
+        SDL_RenderFillRect(ren, &b.r);
+        Color(158, 140, 102);
+        Frame(b.r, std::max(1.0f, Ch() * 0.05f));
+        Color(214, 204, 186);
+        Text(tx, ty, b.label, 1, true);
+      } else {  // plain: dark brown with a gold border
+        Color(52, 39, 21);
+        SDL_RenderFillRect(ren, &b.r);
+        Color(214, 172, 86);
+        Frame(b.r, std::max(2.0f, Ch() * 0.06f));
+        Color(120, 94, 46);
+        const SDL_FRect hi{b.r.x + 5, b.r.y + 5, b.r.w - 10, std::max(1.0f, Ch() * 0.06f)};
+        SDL_RenderFillRect(ren, &hi);
+        Color(250, 236, 200);
+        Text(tx, ty, b.label, 1, true);
+      }
     }
   }
   int Hit(float x, float y) const {
@@ -415,6 +513,8 @@ class Installer {
 #if defined(__ANDROID__)
     SDL_PumpEvents();
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+    ui_.tex.clear();  // the textures go with the renderer
+    ui_.bg = nullptr;
     SDL_DestroyRenderer(ui_.ren);
     ui_.ren = SDL_CreateRenderer(ui_.win, nullptr);
     if (!ui_.ren) {
@@ -923,8 +1023,9 @@ class Installer {
   void Draw() {
     ui_.Measure();
     ui_.buttons.clear();
-    ui_.Color(18, 14, 10);
+    ui_.Color(12, 10, 16);
     SDL_RenderClear(ui_.ren);
+    ui_.DrawBg();  // the bestiary collage, dimmed
     const float ch = ui_.Ch();
     // Centred vertically (the content's height from the frame before; it turns with the device);
     // taller than the screen (a phone on its side): from the top, scrolled.
@@ -933,36 +1034,42 @@ class Installer {
     scroll_ = room > 0 ? std::clamp(scroll_, 0.0f, room) : 0.0f;
     const float top = room > 0 ? ui_.safe.y + ch - scroll_ : ui_.safe.y + std::max(ch, (ui_.safe.h - content_h_) / 2);
     float y = top;
-    ui_.Color(232, 190, 96);
-    ui_.Centered(y, ui_.T("HEROES OF MIGHT AND MAGIC IV"), 1.5f);
-    y += ch * 3.5f;
-    ui_.Color(200, 190, 170);
+    ui_.Color(247, 210, 124);
+    ui_.Centered(y, ui_.T("HEROES OF MIGHT AND MAGIC IV"), 1.5f, true);
+    y += ch * 2.35f;
+    {  // a gold rule under the title
+      const float rw = ch * 10, rh = std::max(1.5f, ch * 0.075f);
+      SDL_FRect rule{ui_.safe.x + (ui_.safe.w - rw) / 2, y, rw, rh};
+      ui_.Color(214, 172, 86);
+      SDL_RenderFillRect(ui_.ren, &rule);
+      SDL_FRect gem{rule.x + rw / 2 - ch * 0.42f, y - (ch * 0.22f) / 2 + rh / 2, ch * 0.84f, ch * 0.22f};
+      ui_.Color(250, 222, 150);
+      SDL_RenderFillRect(ui_.ren, &gem);
+    }
+    y += ch * 0.9f;
+    ui_.Color(236, 228, 214);
     if (screen_ == Screen::Menu) {
       const bool resume = IsDirectory(Download());
       y = ui_.Paragraph(y, ui_.T(
           "The game files are needed once ({1}). Use your GOG copy of Heroes of Might and Magic "
           "IV: Complete. GOG's English, German, French, Italian and Spanish installers work as they "
           "are; another language's needs the English heroes4.exe beside it.",
-          {Megabytes(ManifestBytes())}));
-      y += ch;
+          {Megabytes(ManifestBytes())}), 0.95f);
+      y += ch * 0.9f;
       if (CanSignInToGog()) {
-        ui_.AddButton(kGog, y, resume ? "Continue the GOG.com download"
-                                      : "Sign in to GOG.com and download", 38);
-        y += ch * 4.4f;
+        y = ui_.AddButton(kGog, y, resume ? "Continue the GOG.com download"
+                                          : "Sign in to GOG.com and download", 38) + ch * 1.1f;
       }
 #if !defined(H4_SWITCH_APP)
-      ui_.AddButton(kFiles, y, "Install from GOG installer files", 38);
-      y += ch * 4.4f;
+      y = ui_.AddButton(kFiles, y, "Install from GOG installer files", 38) + ch * 1.1f;
 #endif
 #if !defined(H4_SWITCH_APP)
-      ui_.AddButton(kFolder, y, "Use an installed game (its folder)", 38);
-      y += ch * 4.4f;
-      ui_.AddButton(kZip, y, "Import a data archive (.zip)", 38);
-      y += ch * 4.6f;
+      y = ui_.AddButton(kFolder, y, "Use an installed game (its folder)", 38) + ch * 1.1f;
+      y = ui_.AddButton(kZip, y, "Import a data archive (.zip)", 38, 1) + ch * 1.6f;
 #else
       y += ch * 0.2f;
 #endif
-      ui_.Color(150, 140, 120);
+      ui_.Color(182, 172, 154);
       y = ui_.Paragraph(y,
 #if defined(__ANDROID__)
           ui_.T("Installer files: setup_heroes_of_might_and_magic_4_complete_...exe and its -1.bin "
@@ -988,10 +1095,10 @@ class Installer {
           "(pick both, or copy them to the app in Finder or Files: On My iPhone > Heroes IV). "
           "Or copy a ready \"game\" folder there."
 #endif
-      );
+      , 0.85f);
       if (!LoadToken().empty() || resume) {
-        y += ch * 0.5f;
-        ui_.AddButton(kSignOut, y, "Forget GOG sign-in", 30);
+        y += ch * 0.9f;
+        y = ui_.AddButton(kSignOut, y, "Forget GOG sign-in", 30, 2);
       }
     } else if (screen_ == Screen::Language) {
       ui_.Color(232, 220, 190);

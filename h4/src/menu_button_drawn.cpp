@@ -1623,7 +1623,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
       g_tip = tip;
       std::vector<std::string> glyphs;
       for (const std::string& i : icons)
-        glyphs.push_back(i == "sync" ? "☁" : i == "kofi" ? "☕" : i == "editor" ? "✎" : i == "cheats" ? "★" : "⚙");
+    glyphs.push_back(i == "sync" ? "☁" : i == "kofi" ? "☕" : i == "editor" ? "🗺" : i == "cheats" ? "★" : "⚙");
       const std::string lang = UiLang();
       const std::string text = tip.empty()       ? ""
                                : tip == "sync"   ? h4::TrIn(lang, "Save sync")

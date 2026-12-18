@@ -57,6 +57,7 @@
 #include "runtime/gfx/device.h"
 #include "runtime/display.h"
 #include "runtime/guest_alloc.h"
+#include "runtime/hle/ansi.h"
 #include "runtime/hle/ddraw_impl.h"
 #include "runtime/hle/present.h"
 #include "runtime/log.h"
@@ -1702,10 +1703,174 @@ void KeepWide(::recomp::Ctx& c) {
   c.esp = esp;
 }
 
+// ---- 测试地图: --test-map=<name> (the editor's ▶ 测试)
+//
+// The map the editor saved in My Maps (name.h4c) is started the way a player would start it:
+// the main menu's 新游戏, the popup's 剧本, the scenario list pointed at My Maps with the map
+// selected, 下一个 (its start-game options) and 开始. The clicks are the pointer messages a
+// finger gives (client coordinates in the 1280x1024 layout, scaled for another layout): the
+// runtime's kTestPointer passes them through untouched. Then the game itself plays the map by
+// its own rules. The log says what it does and when the adventure frame comes up.
+std::string g_test_map;  // the map's name in My Maps (UTF-8), empty: nothing asked
+int g_test_state = 0;    // 0 idle, 1 wait for the menu, ... -1 done or given up
+Uint64 g_test_due = 0, g_test_next = 0, g_test_start = 0;
+int g_test_tries = 0;
+
+// A tap at (x, y) in the 1280x1024 layout's coordinates: the mouse move there, then the left
+// button down and up. kTestPointer (0xD51D51): the runtime posts the coordinates as given.
+void TestMapClick(int x, int y) {
+  int n = 0;
+  SDL_Window** ws = SDL_GetWindows(&n);
+  if (!ws || n <= 0) return;
+  const Uint32 win = SDL_GetWindowID(ws[0]);
+  if (!win) return;
+  x = x * kLayoutW / 1280;
+  y = y * kLayoutH / 1024;
+  constexpr Uint32 kTestPointer = 0xD51D51;
+  SDL_Event m{};
+  m.type = SDL_EVENT_MOUSE_MOTION;
+  m.motion.windowID = win;
+  m.motion.which = kTestPointer;
+  m.motion.x = float(x);
+  m.motion.y = float(y);
+  SDL_PushEvent(&m);
+  for (int down = 1; down >= 0; down--) {
+    SDL_Event b{};
+    b.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    b.button.windowID = win;
+    b.button.which = kTestPointer;
+    b.button.button = SDL_BUTTON_LEFT;
+    b.button.down = down;
+    b.button.clicks = 1;
+    b.button.x = float(x);
+    b.button.y = float(y);
+    SDL_PushEvent(&b);
+  }
+}
+
+// Points the dialog's list at My Maps, reads it again, selects name.h4c and has it scrolled to
+// and drawn (the dialog's own sort asked for the column it has not: selection only).
+bool TestMapSelect(::recomp::Ctx& c, uint32_t dialog, const std::string& file) {
+  constexpr uint32_t kMapItemVtable = 0x98D4D4, kSortList = 0x7B71A0;
+  static const std::string kFolder = "C:\\Heroes4\\maps\\My Maps\\";
+  SetMapFolder(c, dialog, kFolder);
+  ReadMapFolder(c, dialog);
+  const std::string want = recomp::hle::ansi::HostToGuest(file);
+  const uint32_t begin = Rd32(dialog + 0x124), end = Rd32(dialog + 0x128);
+  if (!begin || end <= begin || (end - begin) / 4 > 8192) return false;
+  const size_t n = (end - begin) / 4;
+  for (size_t i = 0; i < n; i++) {
+    const uint32_t item = Rd32(begin + uint32_t(i) * 4);
+    if (!item || Rd32(item) != kMapItemVtable) continue;
+    const uint32_t text = Rd32(item + 0xC), size = Rd32(item + 0x10);
+    if (!text || !size || size > 260) continue;
+    const std::string got(reinterpret_cast<const char*>(GPtr(text)), size);
+    if (got != want && got != file) continue;
+    Wr32(dialog + 0x17C, uint32_t(i));
+    Wr32(dialog + 0x1B4, 0);
+    Wr32(dialog + 400, 0);
+    const uint32_t eax = c.eax, ecx = c.ecx, edx = c.edx, esp = c.esp;
+    c.ecx = dialog;
+    CallGuest(c, kSortList, {0, 7});
+    c.eax = eax;
+    c.ecx = ecx;
+    c.edx = edx;
+    c.esp = esp;
+    return true;
+  }
+  return false;
+}
+
+// Once per pass of the game's message loop, while a test is asked.
+void TestMapTick(::recomp::Ctx& c) {
+  if (g_test_map.empty() || g_test_state < 0) return;
+  const Uint64 now = SDL_GetTicks();
+  switch (g_test_state) {
+    case 0:  // when the first pass comes: let the main menu come up
+      g_test_start = now;
+      g_test_due = now + 3000;
+      g_test_state = 1;
+      WarnF("h4: test map: %s (My Maps)\n", g_test_map.c_str());
+      return;
+    case 1:  // the main menu alone: press 新游戏
+      if (now < g_test_due || !MainMenuAlone() || NewMapDialog()) return;
+      if (now > g_test_start + 60000) {
+        WarnF("h4: test map: no main menu after 60 s\n");
+        g_test_state = -1;
+        return;
+      }
+      TestMapClick(1290, 161);
+      WarnF("h4: test map: 新游戏\n");
+      g_test_state = 2;
+      g_test_due = now + 900;
+      g_test_next = now;
+      g_test_tries = 0;
+      return;
+    case 2: {  // the popup's 剧本: press it until the scenario list is up
+      if (now < g_test_due) return;
+      if (const uint32_t dialog = NewMapDialog()) {
+        if (!TestMapSelect(c, dialog, g_test_map + ".h4c")) {
+          WarnF("h4: test map: %s.h4c is not in My Maps\n", g_test_map.c_str());
+          g_test_state = -1;
+          return;
+        }
+        WarnF("h4: test map: the list on My Maps, %s.h4c selected\n", g_test_map.c_str());
+        g_test_state = 3;
+        g_test_due = now + 1000;
+        return;
+      }
+      if (now >= g_test_next && g_test_tries < 6) {
+        TestMapClick(995, 227);
+        g_test_next = now + 700;
+        g_test_tries++;
+      }
+      if (g_test_tries >= 6 && now > g_test_next + 2000) {
+        WarnF("h4: test map: the scenario list did not open\n");
+        g_test_state = -1;
+      }
+      return;
+    }
+    case 3:  // 下一个: the start-game options
+      if (now < g_test_due) return;
+      TestMapClick(1086, 758);
+      WarnF("h4: test map: 下一个\n");
+      g_test_state = 4;
+      g_test_due = now + 1800;
+      return;
+    case 4:  // 开始: the game loads the map
+      if (now < g_test_due) return;
+      TestMapClick(1168, 758);  // the middle of the button (not its left edge)
+      WarnF("h4: test map: 开始\n");
+      g_test_state = 5;
+      g_test_due = now + 1500;
+      g_test_next = now + 90000;
+      return;
+    case 5:  // the adventure frame: the map is being played
+      if (now < g_test_due) return;
+      if (AdventureFrame(Rd32(kTopWindow))) {
+        WarnF("h4: test map: in the game (%s)\n", g_test_map.c_str());
+        g_test_state = -1;
+        return;
+      }
+      if (now > g_test_next) {
+        WarnF("h4: test map: no adventure frame 90 s after 开始\n");
+        g_test_state = -1;
+      }
+      return;
+    default:
+      return;
+  }
+}
+
 }  // namespace
 
 }  // namespace recomp::gen
 namespace recomp::gen {
+
+// --test-map=<name> (main.cpp): the scenario map name.h4c in My Maps to start and play.
+void SetTestMap(const char* name) {
+  if (name && *name && g_test_map.empty()) g_test_map = name;
+}
 
 // A tap handled by the generator never reaches the game's drawing code. Update
 // the overlay from the message loop and present the existing frame immediately.
@@ -1713,6 +1878,7 @@ void RefreshRandomMapOverlay(::recomp::Ctx& c) {
   // Runs on every pass of the game's message loop, frames or not: the screen
   // stack must be cleaned even while the game presents nothing (a click goes
   // to a dead window and nothing draws).
+  TestMapTick(c);
   HideStaleCombatWindow();
   if (!h4::TakeRandomMapRedraw()) return;
   UpdateMenuOverlays(c);

@@ -16,6 +16,7 @@
     <button class="tb" id="btn-props">属性</button>
     <button class="tb primary" id="btn-save">保存</button>
     <button class="tb" id="btn-saveas">另存为</button>
+    <button class="tb" id="btn-test" title="保存并在游戏里直接加载这张地图玩（实机测试）">▶ 测试</button>
     <button class="tb icon" id="btn-undo" title="撤销" disabled>↶</button>
     <button class="tb icon" id="btn-redo" title="重做" disabled>↷</button>
     <div id="doc-title">未打开地图</div>
@@ -59,10 +60,16 @@
     <div id="stage">
       <canvas id="map"></canvas>
       <div id="hud">
-        <button id="zoom-out" class="hud-btn">−</button>
-        <button id="zoom-in" class="hud-btn">＋</button>
-        <button id="zoom-fit" class="hud-btn">适应</button>
         <span id="hud-pos">—</span>
+      </div>
+      <div id="zoombar">
+        <button id="zoom-reset" title="回到 100%（适应窗口）">回到 100%</button>
+        <div id="zoom-track" role="slider" tabindex="0" aria-label="地图缩放" aria-valuemin="50" aria-valuemax="400" aria-valuenow="100" aria-valuetext="100%">
+          <div id="zoom-fill"></div>
+          <div id="zoom-ticks"></div>
+          <div id="zoom-thumb"></div>
+        </div>
+        <div id="zoom-pct">100%</div>
       </div>
       <div id="level-bar" class="hidden"></div>
       <div id="empty-hint">还没有打开地图<br><span>点“新建”创建一张剧本地图，或“打开”编辑游戏自带 / 自己保存的地图</span></div>

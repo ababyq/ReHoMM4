@@ -238,6 +238,9 @@ if(TARGET h4_lifted)
     # The settings' own fonts (src/app_ui/text.h): h4/fonts/*.ttf built in, drawn with stb_truetype.
     include(cmake/ui_fonts.cmake)
     h4_ui_fonts(h4)
+    # The import page's backdrop (src/install/installer.cpp): the bestiary collage built in.
+    include(cmake/install_bg.cmake)
+    h4_install_bg(h4)
   endif()
   # Our HLE handlers (hle_extra.cpp, ...) override the runtime's in any link order.
   target_compile_definitions(h4 PRIVATE RECOMP_HLE_PRIORITY=1)

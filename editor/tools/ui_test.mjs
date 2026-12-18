@@ -60,6 +60,7 @@ const initSrc = `
   window.__mockMaps = ${JSON.stringify(mockMaps)};
   window.__userFiles = {};
   window.__saved = [];
+  window.__tested = [];
   window.__exited = 0;
   window.H4E = { post: function(id, method, argsJson) {
     var args = {}; try { args = JSON.parse(argsJson || '{}'); } catch(e) {}
@@ -81,6 +82,9 @@ const initSrc = `
         } else if (method === 'exit') {
           window.__exited++;
           window.__h4eResolve(id, true, {});
+        } else if (method === 'testMap') {
+          window.__tested.push({ name: args.name });
+          window.__h4eResolve(id, true, { ok: true, name: args.name });
         } else window.__h4eResolve(id, false, { error: 'unknown method ' + method });
       } catch (e) { window.__h4eResolve(id, false, { error: String(e) }); }
     }, 3);
@@ -432,6 +436,86 @@ try {
   check(await S('S.doc.objects.length') === 2, 're-opened map has 2 objects');
   check(await S('S.builtin === false && S.saveName === "我的测试图" && S.dirty === false'), 're-opened map flags');
   check(await S('S.doc.rules.name.text') === '测试剧本', 'internal name preserved');
+
+  console.log('\n[10b] bottom zoom bar: ticks every 25% from 50% to 400%, drag, 回到 100%');
+  {
+    const zb = await cdp.ev(`(() => { const b = document.getElementById('zoombar'); const tr = document.getElementById('zoom-track'); const r = tr.getBoundingClientRect(); const br = b.getBoundingClientRect(); const st = document.getElementById('stage').getBoundingClientRect(); const ticks = [...document.querySelectorAll('#zoom-ticks i')];
+      return { n: ticks.length, lefts: ticks.map(i => i.style.left), major: [...document.querySelectorAll('#zoom-ticks i.major')].map(i => i.style.left), tr: { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }, b: { l: br.left, r: br.right, t: br.top, b: br.bottom }, st: { l: st.left, r: st.right, t: st.top, b: st.bottom }, text: document.getElementById('zoom-pct').textContent, fill: document.getElementById('zoom-fill').style.width, thumb: document.getElementById('zoom-thumb').style.left, reset: document.getElementById('zoom-reset').textContent, aria: tr.getAttribute('aria-valuenow') }; })()`);
+    check(zb.n === 15, '15 ticks: every 25% from 50% to 400%', zb.n);
+    check(zb.major.length === 4 && zb.major[0] === '14.286%' && zb.major[1] === '42.857%' && zb.major[2] === '71.429%' && zb.major[3] === '100%', 'major ticks at 100/200/300/400', zb.major);
+    check(zb.lefts[0] === '0%' && zb.lefts[1] === '7.143%' && zb.lefts[2] === '14.286%' && zb.lefts[14] === '100%', 'tick positions are (pct-50)/350', [zb.lefts[0], zb.lefts[1], zb.lefts[2], zb.lefts[14]]);
+    check(zb.text === '100%' && zb.aria === '100' && zb.fill === '14.29%' && zb.thumb === '14.29%', 'shows 100% at the 100% tick (fit zoom)', zb);
+    check(zb.reset.includes('100%'), 'reset button says 回到 100%', zb.reset);
+    check(zb.tr.w > 200 && zb.tr.h >= 40 && zb.b.t > zb.st.t + 200 && zb.b.b <= zb.st.b && zb.b.l >= zb.st.l && zb.b.r <= zb.st.r, 'bar sits at the bottom of the stage, inside it', { bar: zb.b, track: zb.tr, stage: zb.st });
+    // finger drag: down at the middle of the track (225%), to 5/7 (300%)
+    const g = await cdp.ev(`(() => { const tr = document.getElementById('zoom-track'); const r = tr.getBoundingClientRect(); const o = { bubbles: true, cancelable: true, pointerId: 9, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1 }; const LX = (f) => r.left + r.width * f; const y = r.top + r.height / 2;
+      tr.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, o, { clientX: LX(0.5), clientY: y })));
+      const mid = { pct: window.__h4editor.zoomPct(), text: document.getElementById('zoom-pct').textContent };
+      tr.dispatchEvent(new PointerEvent('pointermove', Object.assign({}, o, { clientX: LX(5 / 7), clientY: y })));
+      return { mid, pct: window.__h4editor.zoomPct(), d: window.__h4editor.S.d, fitD: window.__h4editor.S.fitD, text: document.getElementById('zoom-pct').textContent, fill: document.getElementById('zoom-fill').style.width, thumb: document.getElementById('zoom-thumb').style.left, aria: tr.getAttribute('aria-valuenow') }; })()`);
+    await sleep(80);
+    check(Math.abs(g.mid.pct - 225) < 0.05 && g.mid.text === '225%', 'touch down at the middle of the track = 225%', g.mid);
+    check(Math.abs(g.pct - 300) < 0.05 && Math.abs(g.d - g.fitD * 3) < 0.01, 'dragging to 5/7 of the track = 300% zoom (d = fitD×3)', { pct: g.pct, d: g.d, fitD: g.fitD });
+    check(g.text === '300%' && g.fill === '71.43%' && g.thumb === '71.43%' && g.aria === '300', 'readout, fill, thumb and aria follow the drag', { text: g.text, fill: g.fill, thumb: g.thumb, aria: g.aria });
+    await cdp.ev(`(() => { const tr = document.getElementById('zoom-track'); const r = tr.getBoundingClientRect(); tr.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 9, pointerType: 'touch', isPrimary: true, button: 0, buttons: 0, clientX: r.left + r.width * 5 / 7, clientY: r.top + r.height / 2 })); return true; })()`);
+    await sleep(60);
+    check(await S('Math.abs(S.d - S.fitD * 3) < 0.01'), '300% zoom stays after releasing the finger');
+    // reset button: back to 100% = fit (re-centred)
+    await cdp.ev('document.getElementById("zoom-reset").click()');
+    await sleep(80);
+    const rs = await S('({ pct: window.__h4editor.zoomPct(), d: S.d, fitD: S.fitD, ox: S.ox, oy: S.oy, text: document.getElementById("zoom-pct").textContent, fill: document.getElementById("zoom-fill").style.width, thumb: document.getElementById("zoom-thumb").style.left })');
+    const fit = await S('({ ox: S.ox, oy: S.oy })');
+    check(Math.abs(rs.pct - 100) < 0.01 && Math.abs(rs.d - rs.fitD) < 1e-9 && rs.text === '100%' && rs.fill === '14.29%' && rs.thumb === '14.29%', '回到 100% resets to the fit zoom', rs);
+    // clamp at both ends (the drag reaches the same limits)
+    const cl = await cdp.ev('(() => { const e = window.__h4editor; e.setZoomPct(9999); const hi = { pct: e.zoomPct(), d: e.S.d, fitD: e.S.fitD, text: document.getElementById("zoom-pct").textContent }; e.setZoomPct(1); const lo = { pct: e.zoomPct(), d: e.S.d, fitD: e.S.fitD, text: document.getElementById("zoom-pct").textContent }; e.setZoomPct(100); return { hi, lo, back: e.zoomPct() }; })()');
+    check(Math.abs(cl.hi.pct - 400) < 0.01 && Math.abs(cl.hi.d - cl.hi.fitD * 4) < 0.01 && cl.hi.text === '400%', 'clamped at 400%', cl.hi);
+    check(Math.abs(cl.lo.pct - 50) < 0.01 && Math.abs(cl.lo.d - cl.lo.fitD * 0.5) < 0.01 && cl.lo.text === '50%', 'clamped at 50%', cl.lo);
+    check(Math.abs(cl.back - 100) < 0.01, 'back at 100%', cl.back);
+    await sleep(60);
+    console.log('  shot ' + await shot('10b_zoombar.png'));
+  }
+
+  console.log('\n[10c] 测试地图: saves when needed, then asks the app to load the map in the game (bridge testMap)');
+  {
+    // a clean, saved user map: 测试 asks the app directly, no save, no dialog.
+    const savedBefore = await cdp.ev('window.__saved.length');
+    await cdp.ev('document.getElementById("btn-test").click()');
+    await waitFor('window.__tested.length === 1', 5000, 'testMap call (clean map)');
+    let tt = await cdp.ev('({ tested: window.__tested.slice(), saved: window.__saved.length, toast: document.getElementById("toast").textContent, saveName: window.__h4editor.S.saveName, overlayOpen: !document.getElementById("overlay").classList.contains("hidden") })');
+    check(tt.tested[0].name === '我的测试图' && tt.saved === savedBefore && !tt.overlayOpen, 'clean saved map: 测试 tests it directly, no save and no dialog', tt);
+    check(tt.toast.includes('正在游戏里加载') && tt.toast.includes('我的测试图'), 'toast says the game is loading this map', tt.toast);
+    // edit the map (place a hero) → dirty: 测试 saves it first, then tests it.
+    await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');
+    await cdp.ev('document.querySelector("#obj-cats [data-cat=\\"hero\\"]").click()');
+    await waitFor('document.querySelectorAll("#obj-list .obj-item").length > 0', 4000, 'hero items');
+    await cdp.ev('document.querySelector("#obj-list .obj-item").click()');
+    const c6 = await freeCell(24, false);
+    await cellScreen(c6.x, c6.y);
+    check(await S('S.doc.objects.length === 3 && S.dirty === true'), 'map dirty after placing an object');
+    await cdp.ev('document.getElementById("btn-test").click()');
+    await waitFor('window.__tested.length === 2 && window.__saved.length === ' + (savedBefore + 1) + ' && window.__h4editor.S.dirty === false', 8000, 'save + testMap (dirty map)');
+    tt = await cdp.ev('({ tested: window.__tested.slice(-1)[0], saved: window.__saved.length, name: window.__saved[window.__saved.length - 1].name, saveName: window.__h4editor.S.saveName, path: window.__h4editor.S.path, n: window.__h4editor.S.doc.objects.length })');
+    check(tt.tested.name === '我的测试图' && tt.name === '我的测试图' && tt.saveName === '我的测试图' && tt.path === '/mock/user/我的测试图.h4c' && tt.n === 3, 'dirty map: auto-saved under its own name, then tested', tt);
+    // a builtin map: 测试 first asks for a name (saved to My Maps), then tests under that name.
+    await cdp.ev('document.querySelector("#modes [data-mode=\\"select\\"]").click()');
+    await cdp.ev('document.getElementById("btn-open").click()');
+    await waitFor('!!document.querySelector("#dialog [data-mtab=\\"builtin\\"]")', 4000, 'open dialog');
+    await cdp.ev('document.querySelector("#dialog [data-mtab=\\"builtin\\"]").click()');
+    await waitFor('document.querySelectorAll("#map-list .map-item").length >= ' + mockMaps.length, 5000, 'builtin list');
+    await cdp.ev(`[...document.querySelectorAll("#map-list .map-item")].find(e => e.dataset.name === ${JSON.stringify(reg.name)}).click()`);
+    await waitFor('window.__h4editor.S.doc && window.__h4editor.S.builtin === true', 10000, 'builtin map opened');
+    await sleep(150);
+    const nTested = await cdp.ev('window.__tested.length');
+    await cdp.ev('document.getElementById("btn-test").click()');
+    await waitFor('!!document.getElementById("sv-ok")', 4000, 'save-as dialog from 测试 of a builtin map');
+    check(await cdp.ev('(document.getElementById("dialog").textContent || "").includes("保存地图")'), 'builtin map: 测试 opens the save-as dialog first');
+    check(await cdp.ev('window.__tested.length') === nTested, 'nothing is tested before the name is confirmed');
+    await cdp.ev('document.getElementById("sv-name").value = "测试地图A"');
+    await cdp.ev('document.getElementById("sv-ok").click()');
+    await waitFor('window.__tested.length === ' + (nTested + 1) + ' && window.__h4editor.S.dirty === false', 8000, 'save-as + testMap');
+    tt = await cdp.ev('({ tested: window.__tested.slice(-1)[0], name: window.__saved[window.__saved.length - 1].name, saveName: window.__h4editor.S.saveName, builtin: window.__h4editor.S.builtin, path: window.__h4editor.S.path })');
+    check(tt.tested.name === '测试地图A' && tt.name === '测试地图A' && tt.saveName === '测试地图A' && tt.builtin === false && tt.path === '/mock/user/测试地图A.h4c', 'builtin map: saved as 测试地图A to My Maps, then tested', tt);
+  }
 
   console.log('\n[11] properties dialog, then exit confirmation');
   await cdp.ev('document.getElementById("btn-props").click()');

@@ -132,17 +132,36 @@ input, textarea, select { font: inherit; color: var(--text); }
 /* ---------- stage ---------- */
 #stage { flex: 1; min-width: 0; position: relative; overflow: hidden; background: #0f0e14; }
 #map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
-#hud { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; align-items: center; z-index: 5; }
+#hud { position: absolute; left: 10px; bottom: 74px; display: flex; gap: 6px; align-items: center; z-index: 5; }
 .hud-btn { height: 42px; min-width: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line);
   background: rgba(30,29,40,.88); font-size: 18px; font-weight: 600; color: var(--text); }
 #hud-pos { font-size: 12px; color: #cfcbdc; background: rgba(20,19,26,.75); padding: 5px 8px; border-radius: 8px; font-variant-numeric: tabular-nums; }
+
+/* bottom zoom bar: 50%–400% (100% = fit), dragged by finger, a tick every 25%, and back to 100% */
+#zoombar { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center;
+  gap: 10px; width: min(640px, calc(100% - 20px)); padding: 6px 10px; border-radius: 16px; border: 1px solid var(--line);
+  background: rgba(20,19,26,.86); box-shadow: 0 6px 20px rgba(0,0,0,.45); }
+#zoom-reset { flex: none; height: 42px; padding: 0 10px; border-radius: 10px; border: 1px solid #6b5320; background: #2c2517;
+  color: var(--gold); font-size: 13px; font-weight: 700; white-space: nowrap; }
+#zoom-reset:active { background: #3b3019; }
+#zoom-track { position: relative; flex: 1; min-width: 0; height: 44px; touch-action: none; cursor: pointer; }
+#zoom-track::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 6px; margin-top: -3px; border-radius: 3px; background: #2d2b3b; }
+#zoom-fill { position: absolute; left: 0; top: 50%; height: 6px; margin-top: -3px; border-radius: 3px; width: 0;
+  background: linear-gradient(90deg, var(--gold-d), var(--gold)); pointer-events: none; }
+#zoom-ticks { position: absolute; left: 0; right: 0; top: 50%; height: 0; pointer-events: none; }
+#zoom-ticks i { position: absolute; top: -5px; width: 1px; height: 10px; margin-left: -0.5px; background: rgba(236,233,242,.34); }
+#zoom-ticks i.major { top: -7px; height: 14px; background: rgba(236,233,242,.62); }
+#zoom-thumb { position: absolute; left: 0; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, #ffe6a6, var(--gold) 70%); border: 2px solid #2a1f0b; box-shadow: 0 2px 8px rgba(0,0,0,.55);
+  pointer-events: none; }
+#zoom-pct { flex: none; width: 50px; text-align: right; font-size: 15px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
 #level-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; z-index: 5; }
 #level-bar .btn { background: rgba(30,29,40,.9); }
 #level-bar .btn.active { background: var(--gold); border-color: #f3cd77; color: #231a05; font-weight: 700; }
 #empty-hint { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
   color: #8d89a0; font-size: 18px; text-align: center; padding: 20px; pointer-events: none; }
 #empty-hint span { font-size: 13px; color: #6f6b82; max-width: 360px; line-height: 1.6; }
-#toast { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%) translateY(8px); background: rgba(20,19,26,.93);
+#toast { position: absolute; left: 50%; bottom: 82px; transform: translateX(-50%) translateY(8px); background: rgba(20,19,26,.93);
   border: 1px solid var(--line); color: var(--text); padding: 9px 16px; border-radius: 22px; font-size: 14px; opacity: 0;
   pointer-events: none; transition: opacity .18s, transform .18s; z-index: 30; max-width: 86%; text-align: center; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
