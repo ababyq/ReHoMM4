@@ -84,8 +84,17 @@ be no Android version at all.
     river and cliff metatiles, plus 2358 adventure-map sprites (towns, mines, treasures,
     monsters, heroes, ...);
   - paint terrain, roads and rivers (underground level too); place, move, edit and erase
-    objects — 2360 models picked by category, searchable and paged 40 per page, with owners
-    (none / red / blue / green / orange / purple / teal);
+    objects — picked from the original editor's palette tree (the `.aop` files: Adventure
+    objects / Artifacts / Characters / Decorations / The Gathering Storm / Winds of War —
+    33 groups, 2200+ entries, each with its original sprite), or searched by name and paged
+    40 per page, with owners (none / red / blue / green / orange / purple / teal);
+  - heroes: the 313 heroes of the original hero table (Chinese names from the game's text,
+    class, sex, original portrait and adventure-map animation), special heroes listed too;
+    a selected hero army can switch hero or edit class / sex / portrait / owner. Monsters:
+    74 creatures (original icons and map animations) placed as armies, with editable kind,
+    count and owner;
+  - **passability check**: red cells a hero on foot cannot enter (water and lava, buildings,
+    trees, rocks, mines, armies, ... from the original footprints and impassable flags);
   - edit the scenario's rules (title, description, players and colours, teams, victory and
     loss conditions);
   - a zoom bar at the bottom (50%–400%, a tick every 25%, drag to zoom, a

@@ -13,17 +13,30 @@
   编码结果与官方 EQmod 地图逐字节一致（655 张全过，见下）。
 - `js/app.js`：编辑器本体——等距 2:1 菱形画布渲染、选择/地形/对象/擦除模式、对象目录
   与搜索（每页 40 项，底部固定分页栏：共 N 项 · 第 x/y 页 + 首页/上一页/下一页/末页；搜索、
-  清空、切分类回到第 1 页）、属性对话框、新建/打开/另存、撤销重做、双指缩放平移、底部
+  清空、切分类回到第 1 页）、原版 `.aop` 分类树（调色板 → 大类 → 小类 → 物体）、
+  英雄/怪物部队（放置、属性面板里换原版英雄/改职业性别头像、改兵种数量归属）、
+  通行测试叠层、属性对话框、新建/打开/另存、撤销重做、双指缩放平移、底部
   缩放条（50%–400%，25% 一格的刻度，拖动缩放，显示百分比，「100%」一键适应屏幕）、
   脏标记与退出确认、保存（`H4E` 桥）与浏览器回退、以及「▶ 测试」（保存后实机加载，见下）。
 - `data/catalog.js`：对象目录，由 `tools/mine_catalog.mjs` 从官方 EQmod 地图语料里
   挖掘生成（2360 个模型、类型/分类/占地、可设归属的模型、军队体模板等）。
+- `data/palette.js`：原版编辑器的调色板分类树（`tools/mine_palette.py` 解析
+  `Data/current.aop`）：6 个调色板（剧本 / 阴云密布 / 战风）、33 个小类（冒险物体 10 类、
+  宝物 6 类、角色{英雄, 怪物}、装饰物 10 类……）→ 原版条目对应的模型名/英雄/怪物。
+- `data/pass.js`：每个对象模型的占地通行位图（`tools/mine_pass.py` 从
+  `adv_object.*.h4d` 的 footprint 与不可通行标志提取），给「通行测试」用。
 - `art/`：原版冒险地图的画面素材（不入库，由 `tools/extract_art.py` 从游戏的 `.h4r`
   资源包切出）：`terr/<地形资源>.<1|2>.webp` 是 64×32 的地形元图块（61 张，水/草/沙/雪/
   岩浆/地下/魔法地形/河流/道路等），`obj/<序号>.webp` 是 2358 个对象的原版冒险地图
   小人/城镇/矿山等精灵图（按 `adv_object.<模型名>.h4d` 的图层合成），`manifest.js` 记录
   地形键与「模型名 → 精灵图文件 + 锚点/占地」的对照。共约 10 MB。`bestiary.webp` 是
   72 个生物的图鉴拼图（`extract_bestiary.py`），给首次启动的导入页当背景。
+- `art/actors.js`、`art/heroes/`、`art/creature_icons/`：英雄与生物的冒险地图动画
+  （`tools/extract_actors.py`）：`actors.js` 里有 313 位英雄（`text.h4r` 的中文名、
+  职业/性别/头像编号/所属城镇，以及 `adv_actor` 地图动画的锚点与帧序列说明）、12 个特殊
+  英雄、74 种生物（中文名、生物图标、地图动画）和它们引用的帧图 `art/actors/*.webp`；
+  `heroes/<英雄>.webp` 是从原版 `HeroPortraits` 图集切出的 64×64 英雄头像，给英雄面板、
+  英雄列表和角色→英雄调色板用。
 - `tools/make_install_bg.py`：`art/bestiary.webp` → `h4/art/install_bg.h4bg`（1600×1000
   调色板 + zlib，262 KB；**不入库**，CMake 配置前要先跑它），由 `h4/cmake/install_bg.cmake`
   转成 `install_bg.inc` 编进 `h4/src/install/installer.cpp` 的导入页背景。
@@ -33,7 +46,9 @@
   （格式往返测试）、`ui_test.mjs`（无头 Chrome/Edge 的端到端 UI 测试，带 H4E 桥模拟）、
   `extract_art.py`（切原版素材）、`extract_bestiary.py`（切 72 个生物的战斗精灵并拼成图鉴
   背景）、`make_install_bg.py`（图鉴 → 导入页内嵌背景）、`art_preview.mjs`（无头浏览器
-  打开真实地图截图预览）。
+  打开真实地图截图预览）、`extract_actors.py`（切英雄头像/生物图标/英雄与生物的地图
+  动画）、`mine_palette.py`（`.aop` → `data/palette.js`）、`mine_pass.py`（对象占位与
+  不可通行标志 → `data/pass.js`）。
 
 ## 常用命令（Node 18+，本机在 `D:\Program Files\nodejs\node.exe`）
 
@@ -46,12 +61,16 @@ node tools/ui_test.mjs <官方地图目录>        # 无头浏览器 UI 冒烟�
 python tools/extract_art.py                  # 重新切原版素材 → editor/art（约 40 秒；需 Pillow 的 WebP）
 python tools/extract_bestiary.py             # 切 72 个生物的战斗精灵 → editor/art/bestiary.webp
 python tools/make_install_bg.py              # 图鉴 → h4/art/install_bg.h4bg（CMake 配置/编译前必需）
+python tools/extract_actors.py               # 英雄头像、生物图标、英雄/生物冒险地图动画 → editor/art
+python tools/mine_palette.py                 # 原版 .aop 分类树 → editor/data/palette.js（默认读 E:\Game\...\Data）
+python tools/mine_pass.py                    # 对象通行位图 → editor/data/pass.js
 node tools/art_preview.mjs <某张地图.h4c> <输出.png>   # 截一张真实地图的编辑器画面
 ```
 
 重新生成素材的顺序：`extract_art.py` → `extract_bestiary.py` → `make_install_bg.py` →
-`bundle.mjs`，然后再配置/编译 `h4`（CMake 读 `h4/art/install_bg.h4bg`，缺了会报错提示跑
-`make_install_bg.py`；打包脚本拷 `editor/art/`）。
+`extract_actors.py` → `mine_palette.py` → `mine_pass.py` → `bundle.mjs`，然后再配置/编译
+`h4`（CMake 读 `h4/art/install_bg.h4bg`，缺了会报错提示跑 `make_install_bg.py`；打包脚本
+拷 `editor/art/`、`editor/data/`）。
 
 `extract_art.py` 默认读 `E:\Game\windows\Heroes4 EQmod\Data`（`--data` 可改目录）：从
 `heroes4.h4r` / `x2.h4r` / `storm.h4r` / `equi.h4r` / `new_mod.h4r` 等资源包里读
@@ -111,11 +130,18 @@ node tools/art_preview.mjs <某张地图.h4c> <输出.png>   # 截一张真实�
   所以编辑器里新画的、以及没有过渡数据的官方地图，地面与游戏内一致；有过渡数据的官方
   地图在编辑器里会看到地形交界处的拼接比游戏里生硬（那些过渡掩码 `transitions` 没有
   用在编辑器画面里，但存盘时原样保留）。道路按普通元图块叠画，没有过渡。
-- 军队类对象（英雄、城堡/矿里的守军等 `isArmy` 或没有冒险精灵的）仍显示为表情小图标；
-  其余 2358 个对象直接显示原版精灵。
+- 英雄与怪物部队在地图上用原版冒险地图动画（`adv_actor`）；没有对应 `adv_actor` 的
+  （如某些特殊英雄、城堡/矿里的守军）仍显示为表情小图标；其余 2358 个对象直接显示
+  原版精灵。
 - 事件/触发器脚本（事件点、触发条件与动作）还不能编辑：对象以数据体整体保留，
   移动/归属/占地可改，未知类型按原始字节存回。
-- 对象目录来自官方地图里出现过的模型；没在语料里出现的模型不在列表里。
+- 对象目录来自官方地图里出现过的模型；没在语料里出现的模型不在列表里。原版 `.aop`
+  里有、但语料目录里没有的对象条目（地图物件、事件等）暂不显示在分类树里，可按名字
+  搜索目录中的模型。
+- 通行测试按英雄**步行**计算：水/熔岩/河流、所有对象按 `adv_object` 的不可通行位
+  （含桥梁的「可通行覆盖」）以及部队所在格；不考虑飞行/航海/英雄的探路技能。
+- 英雄在属性面板里改职业/性别/头像后，地图上显示的动画按职业+性别取通用英雄动画；
+  特殊英雄在游戏里可能有专用脚本，这里只写入头像/职业/性别字节。
 
 ## 格式与来源
 

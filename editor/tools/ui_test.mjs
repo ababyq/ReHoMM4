@@ -144,6 +144,12 @@ async function tap(x, y) {
   await sleep(60);
 }
 const S = (js) => cdp.ev(`(() => { const S = window.__h4editor.S; return (${js}); })()`);
+// click the original-palette metagroup chip, then its group chip
+async function pickGroup(mgName, grpName) {
+  const r = await cdp.ev(`(() => { const e = window.__h4editor; const mi = e.PAL_TREE.findIndex(m => m.name === ${JSON.stringify(mgName)}); if (mi < 0) return 'no metagroup'; const m = e.PAL_TREE[mi]; const gi = m.groups.findIndex(g => g.name === ${JSON.stringify(grpName)}); if (gi < 0) return 'no group'; document.querySelector('#obj-mgs [data-mg="' + mi + '"]').click(); const g = document.querySelector('#obj-groups [data-grp="' + gi + '"]'); if (!g) return 'group chip missing'; g.click(); return 'ok'; })()`);
+  if (r !== 'ok') throw new Error('pickGroup ' + mgName + '/' + grpName + ': ' + r);
+  await sleep(40);
+}
 async function cellScreen(x, y) {
   const p = await S(`({ cx: S.ox + (${y} - ${x} + 1) * S.d, cy: S.oy + (${x} + ${y} + 1) * S.d / 2 })`);
   await tap(p.cx, p.cy);
@@ -202,9 +208,12 @@ try {
   check(await cdp.ev('document.getElementById("empty-hint").classList.contains("hidden")'), 'empty hint hidden');
   console.log('  shot ' + await shot('01_builtin_open.png'));
 
-  console.log('\n[2b] object palette pagination');
+  console.log('\n[2b] original palette tree: metagroups -> groups -> objects, pagination, search');
   await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');
-  await cdp.ev('document.querySelector("#obj-clear").click()');
+  const tree0 = await cdp.ev('(() => { const e = window.__h4editor; return { mgs: [...document.querySelectorAll("#obj-mgs .chip")].map(b => b.textContent), names: e.PAL_TREE.map(m => m.name), groups: [...document.querySelectorAll("#obj-groups .chip")].map(b => b.textContent), total: e.ALL_ITEMS.length, heroes: e.HERO_ITEMS.length, creatures: e.CREATURE_ITEMS.length }; })()');
+  check(tree0.mgs.length === 6 && tree0.names.join(',') === '冒险物体,宝物,角色,装饰物,阴云密布,战风', 'metagroup chips follow the original editor palettes (current aop: 6 metagroups)', tree0.mgs);
+  check(tree0.groups.length === 10 && tree0.groups[0] === '城镇' && tree0.groups.includes('魔法神祠') && tree0.groups.includes('矿场'), 'default view 冒险物体 -> its 10 original groups', tree0.groups);
+  check(tree0.total === 2211 + 313 + 74 && tree0.heroes === 313 && tree0.creatures === 74, 'palette = 2211 catalog models + 313 original heroes + 74 creatures', { total: tree0.total, heroes: tree0.heroes, creatures: tree0.creatures });
   const PAL = await cdp.ev('window.__h4editor.PAL_PAGE');
   const pgInfo = async () => {
     const s = await S('({ page: S.pal.page, n: document.querySelectorAll("#obj-list .obj-item").length, info: document.getElementById("obj-pager").textContent, key: (document.querySelector("#obj-list .obj-item") || { dataset: {} }).dataset.key || "" })');
@@ -213,7 +222,14 @@ try {
   };
   check(PAL === 40, 'palette page size is 40', PAL);
   let pg = await pgInfo();
-  check(pg.page === 1 && pg.shown === 1 && pg.n === 40 && pg.total > 80, 'all items: page 1 shows the first 40 of the total', pg);
+  check(pg.page === 1 && pg.total === 38 && pg.pages === 1 && pg.n === 38, '城镇 group: 38 town models, one page', pg);
+  check(await cdp.ev('document.querySelector("#obj-list .obj-item .oi img") !== null'), 'town entries show original art thumbnails');
+  check(await cdp.ev('document.querySelectorAll("#obj-list .obj-item .oi img").length === 38'), 'every town row has an art thumbnail');
+  // the biggest group is used to exercise pagination
+  const big = await cdp.ev('(() => { const e = window.__h4editor; let bi = 0, bj = 0, bn = 0; e.PAL_TREE.forEach((m, i) => m.groups.forEach((g, j) => { if (g.items.length > bn) { bn = g.items.length; bi = i; bj = j; } })); return { bi, bj, bn, name: e.PAL_TREE[bi].name, gname: e.PAL_TREE[bi].groups[bj].name }; })()');
+  await cdp.ev(`(() => { document.querySelector('#obj-mgs [data-mg="${big.bi}"]').click(); document.querySelector('#obj-groups [data-grp="${big.bj}"]').click(); })()`);
+  pg = await pgInfo();
+  check(pg.page === 1 && pg.shown === 1 && pg.n === 40 && pg.total === big.bn && pg.total > 80, `biggest group (${big.name}/${big.gname}) pages 40 at a time`, pg);
   check(pg.pages === Math.ceil(pg.total / PAL), 'page count = ceil(total / 40)', { pages: pg.pages, total: pg.total });
   check(pg.key !== '' && await cdp.ev('document.querySelector("#obj-pager [data-page=\\"prev\\"]").disabled && document.querySelector("#obj-pager [data-page=\\"first\\"]").disabled'), 'prev/first disabled on first page');
   const key1 = pg.key;
@@ -235,46 +251,49 @@ try {
   await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
   await cdp.ev('document.querySelector("#obj-list .obj-item").click()');
   check(await cdp.ev('window.__h4editor.S.place !== null && document.querySelectorAll("#obj-list .obj-item.active").length === 1'), 'item picked from page 2 is marked active');
-  // search / clear / category change return to page 1
-  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
+  // search: global across the palette (not only the selected group), tree hidden, results page
   await cdp.ev('document.getElementById("obj-search").value = "a"; document.getElementById("obj-search").dispatchEvent(new Event("input", { bubbles: true }))');
   let pgs = await pgInfo();
-  check(pgs.page === 1 && pgs.shown === 1 && pgs.n === 40 && pgs.pages > 1 && pgs.total < pg.total, 'searching resets to page 1 and the filtered hits page too', pgs);
+  const expA = await cdp.ev('window.__h4editor.ALL_ITEMS.filter(it => it.hay.includes("a")).length');
+  check(pgs.page === 1 && pgs.shown === 1 && pgs.n === 40 && pgs.pages > 1 && pgs.total === expA, 'search is global across all items, resets to page 1 and pages', { total: pgs.total, expA });
+  check(await cdp.ev('document.getElementById("obj-tree").classList.contains("hidden")'), 'palette tree hidden while searching');
   await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
   check((await pgInfo()).page === 2 && (await pgInfo()).shown === 2, 'filtered results can be paged');
   await cdp.ev('document.getElementById("obj-search").value = "dragon"; document.getElementById("obj-search").dispatchEvent(new Event("input", { bubbles: true }))');
   pgs = await pgInfo();
-  check(pgs.page === 1 && pgs.total === 8 && pgs.pages === 1 && pgs.n === 8, 'narrow search: 8 dragon models, one page, no pager buttons', pgs);
-  check(await cdp.ev('document.querySelectorAll("#obj-pager [data-page]").length === 0'), 'pager buttons hidden for a single page of hits');
-  await cdp.ev('document.getElementById("obj-search").value = ""; document.getElementById("obj-search").dispatchEvent(new Event("input", { bubbles: true }))');
+  const expDragon = await cdp.ev('window.__h4editor.ALL_ITEMS.filter(it => it.hay.includes("dragon")).length');
+  check(pgs.page === 1 && pgs.total === expDragon && expDragon >= 8 && pgs.n === Math.min(40, expDragon), 'narrow search "dragon" finds the dragon models (and any dragon-named heroes)', { total: pgs.total, expDragon });
+  if (expDragon <= 40) check(await cdp.ev('document.querySelectorAll("#obj-pager [data-page]").length === 0'), 'pager buttons hidden for a single page of hits');
+  await cdp.ev('document.getElementById("obj-search").value = "神符"; document.getElementById("obj-search").dispatchEvent(new Event("input", { bubbles: true }))');
+  pgs = await pgInfo();
+  check(pgs.total >= 25 && pgs.total <= 40 && pgs.n === pgs.total, '搜索“神符” finds the shrine (魔法神祠) models via the alias', pgs);
+  await cdp.ev('document.getElementById("obj-clear").click()');
   pg = await pgInfo();
-  check(pg.page === 1 && pg.n === 40, 'clearing the search returns to page 1 of all items', pg);
-  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"next\\"]").click()');
-  await cdp.ev('document.querySelector("#obj-cats [data-cat=\\"town\\"]").click()');
-  pg = await pgInfo();
-  check(pg.page === 1 && pg.total === 38 && pg.pages === 1 && pg.n === 38, 'category change resets to page 1 (town: 38 items, one page)', pg);
-  check(await cdp.ev('document.querySelectorAll("#obj-pager [data-page]").length === 0'), 'no pager buttons when everything fits on one page');
-  await cdp.ev('document.querySelector("#obj-clear").click()');
-  console.log('  shot ' + await shot('01b_pagination.png'));
+  check(pg.page === 1 && pg.total === big.bn && !(await cdp.ev('document.getElementById("obj-tree").classList.contains("hidden")')), 'clearing the search returns to page 1 of the current group, tree visible', pg);
+  console.log('  shot ' + await shot('01b_palette_tree.png'));
 
-  console.log('\n[3] place a hero (army) and a town on level 0');
+  console.log('\n[3] place an original hero (army) and a town from the original palette');
   await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');
   check(await cdp.ev('!document.getElementById("panel-object").classList.contains("hidden")'), 'object panel shown');
-  await cdp.ev('document.querySelector("#obj-cats [data-cat=\\"hero\\"]").click()');
+  await pickGroup('角色', '英雄');
   await waitFor('document.querySelectorAll("#obj-list .obj-item").length > 0', 4000, 'hero items');
+  check(await cdp.ev('document.querySelectorAll("#obj-list .obj-item").length === 40 && document.querySelectorAll("#obj-list .obj-item .oi img").length === 40'), '英雄 group: original heroes listed 40 per page with portrait thumbnails');
+  check(await cdp.ev('document.querySelector("#obj-pager").textContent.includes("共 313 项")'), '313 original heroes in the palette');
   await cdp.ev('document.querySelector("#obj-list .obj-item").click()');
-  const heroItem = await S('S.place ? { model: S.place.template.model, icon: S.place.icon, isArmy: S.place.template.isArmy, ownerAt: S.place.template.ownerAt, type: S.place.type, len: S.place.template.body.length / 2 } : null');
-  check(heroItem && heroItem.isArmy === true && heroItem.ownerAt === 2 && heroItem.len > 20, 'hero picked from palette', heroItem);
+  const heroItem = await S('S.place ? { model: S.place.template.model, icon: S.place.icon, isArmy: S.place.template.isArmy, ownerAt: S.place.template.ownerAt, type: S.place.type, len: S.place.template.body.length / 2, thumb: S.place.thumb, name: S.place.name, kw: S.place.hero && S.place.hero.kw } : null');
+  check(heroItem && heroItem.isArmy === true && heroItem.ownerAt === 2 && heroItem.len > 300 && heroItem.thumb && heroItem.name && heroItem.kw, 'hero picked from palette (body, portrait thumbnail, name)', heroItem);
   let c1 = await freeCell(300, false);
   let n0 = await S('S.doc.objects.length');
   await cellScreen(c1.x, c1.y);
   check(await S('S.doc.objects.length') === n0 + 1, 'hero placed');
-  const hero = await S('(() => { const o = S.doc.objects[S.doc.objects.length - 1]; return { x:o.x, y:o.y, level:o.level, isArmy:o.isArmy, owner:o.owner, ownerAt:o.ownerAt, ownerByte:o.ownerAt == null ? null : o.raw[o.ownerAt], len:o.raw.length, model:o.model }; })()');
+  const hero = await S('(() => { const o = S.doc.objects[S.doc.objects.length - 1]; const h = S.place.hero; return { x:o.x, y:o.y, level:o.level, isArmy:o.isArmy, owner:o.owner, ownerAt:o.ownerAt, ownerByte:o.ownerAt == null ? null : o.raw[o.ownerAt], len:o.raw.length, model:o.model, isHero: window.__h4editor.isHeroArmy(o), portrait: o.raw[8] | (o.raw[9] << 8), cls: o.raw[10], sex: o.raw[11], wantPortrait: h.portrait, wantCls: h.cls, wantSex: h.sex, head: Array.from(o.raw.slice(0, 12)) }; })()');
   check(hero.x === c1.x && hero.y === c1.y && hero.level === 0, 'hero at tapped cell', hero);
   check(hero.isArmy === true && hero.owner === 0 && hero.ownerByte === 0, 'hero is army owned by colour 0', hero);
+  check(hero.isHero && hero.len === 344 && hero.head[5] === 1 && hero.head[6] === 10 && hero.head[7] === 0, 'hero body: map-army v9, slot 0 = hero v10, 344 bytes', hero.head);
+  check(hero.portrait === hero.wantPortrait && hero.cls === hero.wantCls && hero.sex === hero.wantSex, 'hero body carries the picked hero\'s portrait id, class and sex', { got: [hero.portrait, hero.cls, hero.sex], want: [hero.wantPortrait, hero.wantCls, hero.wantSex] });
   check(await S('S.dirty === true && S.undo.length === 1'), 'dirty + one undo entry');
 
-  await cdp.ev('document.querySelector("#obj-cats [data-cat=\\"town\\"]").click()');
+  await pickGroup('冒险物体', '城镇');
   await waitFor('document.querySelectorAll("#obj-list .obj-item").length > 0', 4000, 'town items');
   await cdp.ev('document.querySelector("#obj-list .obj-item").click()');
   const townItem = await S('S.place ? { model: S.place.template.model, isArmy: S.place.template.isArmy, len: S.place.template.body.length / 2, ownerAt: S.place.template.ownerAt } : null');
@@ -314,6 +333,80 @@ try {
   let t2 = await S('(() => { const o = S.doc.objects[S.doc.objects.length - 1]; return { owner:o.owner, ownerByte:o.raw[o.ownerAt], x:o.x, y:o.y }; })()');
   check(t2.owner === 0 && t2.x === c2.x && t2.y === c2.y, 'redone town has its old position/owner', t2);
 
+  console.log('\n[4b] hero attributes: original hero picker / class / sex write into the map body');
+  await cellScreen(c1.x, c1.y);
+  const hsel = await S('S.sel ? { x:S.sel.x, y:S.sel.y, isHero: window.__h4editor.isHeroArmy(S.sel), pick: !!document.getElementById("hero-pick"), stacks: document.querySelectorAll("#sel-box [data-stack-kind]").length } : null');
+  check(hsel && hsel.x === c1.x && hsel.y === c1.y && hsel.isHero && hsel.pick && hsel.stacks === 0, 'hero selected → original hero editor shown', hsel);
+  check(await cdp.ev('document.querySelectorAll("#hero-pick option").length === 314 && document.querySelector("#hero-pick option").value === ""'), 'hero picker: random option + 313 original heroes');
+  const hAt = `(() => { const o = S.doc.objects.find(q => q.level === 0 && q.x === ${c1.x} && q.y === ${c1.y}); return o ? { p: o.raw[8] | (o.raw[9] << 8), c: o.raw[10], s: o.raw[11], u: S.undo.length, len: o.raw.length, owner: o.raw[2] } : null; })()`;
+  const orig = await S(hAt);
+  const tg = await cdp.ev(`(() => { const e = window.__h4editor; const O = ${JSON.stringify(orig)}; const i = e.act.heroList.findIndex(h => h.portrait != null && h.portrait !== 65535 && h.cls !== 255 && !(h.portrait === O.p && h.cls === O.c && h.sex === O.s) && h.cls !== 4 && h.sex !== 0); const h = e.act.heroList[i]; return { i, kw: h.kw, name: h.name, en: h.en, portrait: h.portrait, cls: h.cls, sex: h.sex }; })()`);
+  await cdp.ev(`(() => { const s = document.getElementById("hero-pick"); s.value = ${JSON.stringify(tg.kw)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  const h1 = await S(hAt);
+  check(h1.p === tg.portrait && h1.c === tg.cls && h1.s === tg.sex, `picking original hero "${tg.en || tg.name}" writes its portrait/class/sex (${tg.portrait}/${tg.cls}/${tg.sex})`, h1);
+  check(h1.u === orig.u + 1 && h1.len === orig.len && h1.owner === 0, 'one undo entry; body length and owner byte unchanged', { before: orig.u, after: h1.u });
+  check(await cdp.ev(`(() => { const p = document.getElementById("hero-pick"), c = document.getElementById("hero-cls"), s = document.getElementById("hero-sex"); return p.value === ${JSON.stringify(tg.kw)} && c.value === "${tg.cls}" && s.value === "${tg.sex}"; })()`), 'hero picker / class / sex controls reflect the chosen hero');
+  // class + sex override, portrait stays
+  await cdp.ev('(() => { const c = document.getElementById("hero-cls"); c.value = "4"; c.dispatchEvent(new Event("change", { bubbles: true })); const s = document.getElementById("hero-sex"); s.value = "0"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  const h2 = await S(hAt);
+  check(h2.c === 4 && h2.s === 0 && h2.p === tg.portrait && h2.u === orig.u + 3, 'changing class (死亡骑士 4) and sex (女 0) keeps the portrait; one undo entry each', h2);
+  // random: no hero picked → 0xFFFF / 255 / 255
+  await cdp.ev('(() => { const s = document.getElementById("hero-pick"); s.value = ""; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  const h3 = await S(hAt);
+  check(h3.p === 0xFFFF && h3.c === 255 && h3.s === 255 && h3.u === orig.u + 4, 'random hero: portrait 0xFFFF, class 255, sex 255', h3);
+  for (let k = 0; k < 4; k++) { await cdp.ev('document.getElementById("btn-undo").click()'); await sleep(50); }
+  const hb = await S(hAt);
+  check(hb && hb.p === orig.p && hb.c === orig.c && hb.s === orig.s && hb.u === orig.u, 'undo four times (pick, class, sex, random) restores the original hero fields', { got: hb, orig });
+  await cdp.ev('document.querySelector("#modes [data-mode=\\"select\\"]").click()');
+  console.log('  shot ' + await shot('02b_hero_editor.png'));
+
+  console.log('\n[4c] creature (怪物): 74 original creatures, place a stack army, edit its stacks');
+  await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');
+  await pickGroup('角色', '怪物');
+  await waitFor('document.querySelectorAll("#obj-list .obj-item").length > 0', 4000, 'creature items');
+  const mons = await cdp.ev('({ total: window.__h4editor.CREATURE_ITEMS.length, page: window.__h4editor.S.pal.page, info: document.getElementById("obj-pager").textContent, thumbs: document.querySelectorAll("#obj-list .obj-item .oi img").length })');
+  check(mons.total === 74 && mons.page === 1, '怪物 group lists the 74 original creatures (after the random-monster models)', mons);
+  await cdp.ev('document.querySelector("#obj-pager [data-page=\\"last\\"]").click()');
+  await cdp.ev('document.querySelector("#obj-list .obj-item[data-key=\\"creature:38\\"]").click()');
+  const mItem = await S('S.place ? { key: S.place.key, type: S.place.type, name: S.place.name, thumb: S.place.thumb, isArmy: S.place.template.isArmy, len: S.place.template.body.length / 2 } : null');
+  check(mItem && mItem.key === 'creature:38' && mItem.type === 'creature' && mItem.isArmy && mItem.len === 159 && mItem.thumb, 'creature 38 picked: army body (159 bytes) with creature icon', mItem);
+  let c7 = await freeCell(700, false);
+  if ((c7.x === c1.x && c7.y === c1.y) || (c7.x === c2.x && c7.y === c2.y)) c7 = await freeCell(701, false);
+  await cellScreen(c7.x, c7.y);
+  const cr = await S(`(() => { const o = S.doc.objects.find(q => q.level === 0 && q.x === ${c7.x} && q.y === ${c7.y}); if (!o) return null; const st = window.__h4editor.parseStacks(o); return { isArmy: o.isArmy, isHero: window.__h4editor.isHeroArmy(o), owner: o.owner, ownerByte: o.raw[2], len: o.raw.length, slot: o.raw[5], kind: o.raw[8] | (o.raw[9] << 8), count: o.raw[10] | (o.raw[11] << 8), stacks: st.filter(s => !s.empty).map(s => [s.slot, s.kind, s.count]), empty: st.filter(s => s.empty).length }; })()`);
+  check(cr && cr.isArmy && !cr.isHero && cr.owner === 6 && cr.ownerByte === 6 && cr.len === 159 && cr.slot === 0, 'creature army placed: neutral owner 6 (raw[2]), army slot 0 = creature, 159 bytes', cr);
+  check(cr && cr.kind === 38 && cr.count === 30 && cr.stacks.length === 1 && cr.stacks[0][0] === 0 && cr.empty === 6, 'stack 0 = creature 38 × 30, followed by the 6 empty slots', cr);
+  await cdp.ev('document.querySelector("#modes [data-mode=\\"select\\"]").click()');
+  await cellScreen(c7.x, c7.y);
+  const csel = await S('S.sel ? { x: S.sel.x, y: S.sel.y, stacks: document.querySelectorAll("#sel-box [data-stack-kind]").length, kinds: [...document.querySelectorAll("#sel-box [data-stack-kind]")].map(s => s.value), counts: [...document.querySelectorAll("#sel-box [data-stack-count]")].map(s => s.value), pick: !!document.getElementById("hero-pick") } : null');
+  check(csel && csel.x === c7.x && csel.y === c7.y && csel.stacks === 1 && csel.kinds[0] === '38' && csel.counts[0] === '30' && !csel.pick, 'creature selected → stack row (kind select + count), no hero picker', csel);
+  console.log('  shot ' + await shot('02c_creature_editor.png'));
+  const u1 = await S('S.undo.length');
+  await cdp.ev('(() => { const s = document.querySelector("#sel-box [data-stack-kind=\\"0\\"]"); s.value = "12"; s.dispatchEvent(new Event("change", { bubbles: true })); const n = document.querySelector("#sel-box [data-stack-count=\\"0\\"]"); n.value = "77"; n.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  const cr2 = await S(`(() => { const o = S.doc.objects.find(q => q.level === 0 && q.x === ${c7.x} && q.y === ${c7.y}); const st = window.__h4editor.parseStacks(o); return { kind: st[0].kind, count: st[0].count, undo: S.undo.length, same: o.raw[8] | (o.raw[9] << 8), cnt: o.raw[10] | (o.raw[11] << 8), rows: [...document.querySelectorAll("#sel-box [data-stack-kind]")].map(s => s.value), counts: [...document.querySelectorAll("#sel-box [data-stack-count]")].map(s => s.value) }; })()`);
+  check(cr2.kind === 12 && cr2.count === 77 && cr2.same === 12 && cr2.cnt === 77 && cr2.undo === u1 + 2, 'editing the stack writes kind 12 / count 77 into the body (+2 undo entries)', cr2);
+  check(cr2.rows[0] === '12' && cr2.counts[0] === '77', 'stack controls re-render with the new kind and count', { rows: cr2.rows, counts: cr2.counts });
+  await cdp.ev('document.getElementById("btn-undo").click()'); await cdp.ev('document.getElementById("btn-undo").click()'); await sleep(80);
+  const cr3 = await S(`(() => { const o = S.doc.objects.find(q => q.level === 0 && q.x === ${c7.x} && q.y === ${c7.y}); const st = window.__h4editor.parseStacks(o); return { kind: st[0].kind, count: st[0].count }; })()`);
+  check(cr3.kind === 38 && cr3.count === 30, 'undo restores creature 38 × 30', cr3);
+  await cdp.ev('document.getElementById("btn-redo").click()'); await cdp.ev('document.getElementById("btn-redo").click()'); await sleep(80);
+  await cellScreen(c7.x, c7.y);
+  const cr4 = await S(`(() => { const o = S.doc.objects.find(q => q.level === 0 && q.x === ${c7.x} && q.y === ${c7.y}); const st = window.__h4editor.parseStacks(o); return { kind: st[0].kind, count: st[0].count, rows: [...document.querySelectorAll("#sel-box [data-stack-kind]")].map(s => s.value) }; })()`);
+  check(cr4.kind === 12 && cr4.count === 77 && cr4.rows[0] === '12', 'redo re-applies the stack edit', cr4);
+  await cdp.ev('document.querySelector("#modes [data-mode=\\"select\\"]").click()');
+
+  console.log('\n[4d] 通行测试 overlay on the builtin map');
+  const pm0 = await cdp.ev('window.__h4editor.S.pass');
+  check(pm0 === false, 'passability overlay starts off');
+  await cdp.ev('document.getElementById("btn-pass").click()');
+  const pm = await cdp.ev(`(() => { const e = window.__h4editor; const m = e.passabilityMap(0); const keys = [...m.keys()]; const all = window.__h4editor.S.doc.tiles.length; return { pass: e.S.pass, active: document.getElementById("btn-pass").classList.contains("active"), n: m.size, hasHero: m.has((${c1.x} << 9) | ${c1.y}), hasTown: m.has((${c2.x} << 9) | ${c2.y}), hasCreature: m.has((${c7.x} << 9) | ${c7.y}), sample: keys.slice(0, 6) }; })()`);
+  check(pm.pass === true && pm.active === true, '通行测试 button toggles the overlay');
+  check(pm.n > 100, 'overlay blocks cells on the builtin map (water/void + objects)', pm);
+  check(pm.hasHero && pm.hasTown && pm.hasCreature, 'the placed hero, town and creature cells are all blocked (red)', { hero: pm.hasHero, town: pm.hasTown, creature: pm.hasCreature });
+  console.log('  shot ' + await shot('01d_passability.png'));
+  await cdp.ev('document.getElementById("btn-pass").click()');
+  check(await cdp.ev('window.__h4editor.S.pass === false && !document.getElementById("btn-pass").classList.contains("active")'), 'second click turns the overlay off');
+
   console.log('\n[5] terrain mode: 3x3 brush, undo/redo');
   await cdp.ev('document.querySelector("#modes [data-mode=\\"terrain\\"]").click()');
   check(await cdp.ev('!document.getElementById("panel-terrain").classList.contains("hidden")'), 'terrain panel shown');
@@ -337,11 +430,12 @@ try {
 
   console.log('\n[6] erase mode: remove the town, undo');
   await cdp.ev('document.querySelector("#modes [data-mode=\\"erase\\"]").click()');
+  const nBeforeErase = await S('S.doc.objects.length');
   await cellScreen(c2.x, c2.y);
-  check(await S('S.doc.objects.length') === n0 + 1, 'tap erases the top object on the cell');
+  check(await S('S.doc.objects.length') === nBeforeErase - 1, 'tap erases the top object on the cell', { before: nBeforeErase, after: await S('S.doc.objects.length') });
   check(await S('!(S.doc.objects.some(o => o.x === ' + c2.x + ' && o.y === ' + c2.y + '))'), 'town gone');
   await cdp.ev('document.getElementById("btn-undo").click()'); await sleep(60);
-  check(await S('S.doc.objects.length') === n0 + 2, 'undo restores the erased object');
+  check(await S('S.doc.objects.length') === nBeforeErase, 'undo restores the erased object');
 
   console.log('\n[7] new 76x76, 2 levels, 3 players; paint a second-level tile');
   await cdp.ev('document.getElementById("btn-new").click()');
@@ -373,7 +467,7 @@ try {
   // level 0 object
   await cdp.ev('document.querySelector("#level-bar [data-level=\\"0\\"]").click()');
   await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');
-  await cdp.ev('document.querySelector("#obj-cats [data-cat=\\"town\\"]").click()');
+  await pickGroup('冒险物体', '城镇');
   await waitFor('document.querySelectorAll("#obj-list .obj-item").length > 0', 4000, 'town items');
   await cdp.ev('document.querySelector("#obj-list .obj-item").click()');
   const c4 = await freeCell(70, false);
@@ -381,6 +475,26 @@ try {
   const placed = await S('(() => { const o = S.doc.objects[0]; return { x:o.x, y:o.y, level:o.level, isArmy:o.isArmy, model:o.model, owner:o.owner, ownerAt:o.ownerAt, len:o.raw.length, raw: Array.from(o.raw) }; })()');
   check(placed && placed.x === c4.x && placed.y === c4.y && placed.level === 0 && !placed.isArmy && placed.owner === 0, 'object placed on new map level 0', placed);
   console.log('  shot ' + await shot('03_newmap_edited.png'));
+
+  // water + passability overlay on the new map
+  await cdp.ev('document.querySelector("#modes [data-mode=\\"terrain\\"]").click()');
+  await cdp.ev('document.querySelector("#terrain-grid [data-idx=\\"0\\"]").click()');
+  await cdp.ev('document.querySelector("#brush-grid [data-brush=\\"1\\"]").click()');
+  const cw = await freeCell(90, false);
+  await cellScreen(cw.x, cw.y);
+  check(await terrainAt(cw.x, cw.y, 0) === 0, 'painted water (terrain 0) on the new map', cw);
+  await cdp.ev('document.getElementById("btn-pass").click()');
+  const np = await cdp.ev(`(() => { const e = window.__h4editor; const m = e.passabilityMap(0); const G = e.S.G; let grass = null;
+    for (let x = 3; x < G.N - 3 && !grass; x++) for (let y = G.first[x] + 3; y < G.end[x] - 3; y++) { if (!m.has((x << 9) | y) && e.S.doc.tiles[G.off[x] + (y - G.first[x])].terrain === 1) { grass = { x, y }; break; } }
+    return { pass: e.S.pass, n: m.size, water: m.has((${cw.x} << 9) | ${cw.y}), town: m.has((${c4.x} << 9) | ${c4.y}), grass }; })()`);
+  check(np.pass === true && np.n > 0, 'overlay on the new map: blocked-cell count > 0', np);
+  check(np.water === true, 'overlay: the painted water cell is blocked', np);
+  check(np.town === true, 'overlay: the placed town blocks its footprint cells', np);
+  check(np.grass != null, 'overlay: plain grass cells stay passable', np.grass);
+  await sleep(80);
+  console.log('  shot ' + await shot('03b_newmap_pass.png'));
+  await cdp.ev('document.getElementById("btn-pass").click()');
+  check(await cdp.ev('window.__h4editor.S.pass === false'), 'overlay off again');
 
   console.log('\n[8] save as, decode the bytes, verify');
   await cdp.ev('document.querySelector("#modes [data-mode=\\"select\\"]").click()');
@@ -413,7 +527,7 @@ try {
 
   console.log('\n[9] edit + Save (no dialog), second save has both edits');
   await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');
-  await cdp.ev('document.querySelector("#obj-cats [data-cat=\\"hero\\"]").click()');
+  await pickGroup('角色', '英雄');
   await waitFor('document.querySelectorAll("#obj-list .obj-item").length > 0', 4000, 'hero items');
   await cdp.ev('document.querySelector("#obj-list .obj-item").click()');
   const c5 = await freeCell(20, false);
@@ -486,7 +600,7 @@ try {
     check(tt.toast.includes('正在游戏里加载') && tt.toast.includes('我的测试图'), 'toast says the game is loading this map', tt.toast);
     // edit the map (place a hero) → dirty: 测试 saves it first, then tests it.
     await cdp.ev('document.querySelector("#modes [data-mode=\\"object\\"]").click()');
-    await cdp.ev('document.querySelector("#obj-cats [data-cat=\\"hero\\"]").click()');
+    await pickGroup('角色', '英雄');
     await waitFor('document.querySelectorAll("#obj-list .obj-item").length > 0', 4000, 'hero items');
     await cdp.ev('document.querySelector("#obj-list .obj-item").click()');
     const c6 = await freeCell(24, false);

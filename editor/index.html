@@ -17,6 +17,7 @@
     <button class="tb primary" id="btn-save">保存</button>
     <button class="tb" id="btn-saveas">另存为</button>
     <button class="tb" id="btn-test" title="保存并在游戏里直接加载这张地图玩（实机测试）">▶ 测试</button>
+    <button class="tb" id="btn-pass" title="通行测试：红色格子表示英雄不能步行通过">通行测试</button>
     <button class="tb icon" id="btn-undo" title="撤销" disabled>↶</button>
     <button class="tb icon" id="btn-redo" title="重做" disabled>↷</button>
     <div id="doc-title">未打开地图</div>
@@ -47,9 +48,12 @@
         <div id="picked-box" class="picked empty">先在下面选一个对象</div>
         <div id="place-owner" class="owner-row"></div>
         <div class="search-row"><input id="obj-search" type="search" placeholder="搜索对象…" autocomplete="off"><button id="obj-clear" class="mini">✕</button></div>
-        <div id="obj-cats" class="chips"></div>
+        <div id="obj-tree">
+          <div id="obj-mgs" class="chips pal-mg"></div>
+          <div id="obj-groups" class="chips pal-gr"></div>
+        </div>
         <div id="obj-list" class="obj-list"></div>
-        <div class="hint">选好对象后轻点地图格子放置，可连续放置；双指平移、缩放。</div>
+        <div class="hint">选好对象后轻点地图格子放置，可连续放置；双指平移、缩放。分类按原版编辑器的调色板（当前混编/阴云密布/战风）。</div>
         <div id="obj-pager" class="obj-pager"></div>
       </div>
       <div id="panel-erase" class="panel hidden">
@@ -80,6 +84,9 @@
 <div id="overlay" class="hidden"><div id="dialog"></div></div>
 <script src="data/catalog.js"></script>
 <script src="art/manifest.js"></script>
+<script src="data/palette.js"></script>
+<script src="art/actors.js"></script>
+<script src="data/pass.js"></script>
 <script src="js/bundle.js"></script>
 </body>
 </html>

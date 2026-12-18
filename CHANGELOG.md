@@ -2,6 +2,50 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.13
+
+The editor now works like the original Windows editor: its object palette is the original palette
+tree (the `.aop` files), heroes are placed from the game's own hero list with their original
+portraits and adventure-map sprites, creature armies can be placed and edited, and a passability
+check shows which cells a hero on foot cannot enter.
+
+**New / 新增**
+
+- 对象面板按原版编辑器的分类树重做（数据来自原版 `Data/current.aop`，由
+  `editor/tools/mine_palette.py` 解析生成 `editor/data/palette.js`）：上面是调色板
+  「剧本 / 阴云密布 / 战风」，接着是大类「冒险物体 / 宝物 / 角色 / 装饰物」，再是原版的
+  小类（城镇、矿场、招募地、能力强化、行动辅助、魔法神祠、财宝、任务、水面物体、杂项；
+  宝物；英雄、怪物；岩石、建筑、植被、花卉和蘑菇、农场、动物和骨骸……），最后是该类
+  的物体，每项都带原版冒险地图精灵；6 个调色板、33 个小类、2200 多个条目。找不到原版
+  模型的条目（地图物件、事件等）不在分类里显示，仍可按名字搜索到。
+- 英雄（角色 → 英雄）：列出原版英雄表里的 313 位英雄——游戏 `text.h4r` 的中文名、
+  职业（骑士、牧师、领主、法师、死亡骑士、亡灵巫师、盗贼、术士、射手、德鲁伊、野蛮人、
+  战斗法师）与性别，头像取自原版 `.h4r` 的 HeroPortraits 图集（`editor/tools/extract_actors.py`
+  → `editor/art/heroes/`），地图上则用英雄的冒险地图动画（`adv_actor.hero.*`）；特殊英雄
+  另列（大法师、吟游诗人、冯塔金男爵、Dark_priest、Dogwoggle_fighter、伊鲁坦·理渥、
+  Graveyard、蒙哥、Mysterio_the_magnificent、Spazz_sword、Wizard、Random Hero 等）。
+  放置后选中该部队，可在属性面板里换「原版英雄」（职业、性别、头像一起换）、单独调
+  职业/性别/头像编号/所属玩家。
+- 怪物（角色 → 怪物）：74 种生物（中文名来自 `text.h4r`，图标取自原版 52×52 生物图标
+  `layers.icons.creatures`），以部队的形式放到地图上；地图上显示该生物的冒险地图动画
+  （`adv_actor.<生物>`，没有地图动画的用原版战斗精灵代替），选中后可改生物种类、数量、
+  所属玩家。
+- 「通行测试」按钮：工具栏一键开关，在选中地图层上用红色标出英雄步行无法通过的格子——
+  地形（水、熔岩等）加上所有物体按原版占位与不可通行属性计算出的阻挡（`editor/tools/mine_pass.py`
+  从 `adv_object.*.h4d` 的模型与占位提取，生成 `editor/data/pass.js`；建筑、树木、山石、
+  矿藏、部队等会挡路，桥会让它自己的格子重新可通行）。
+- 新建地图同样可以使用原版分类树、英雄与怪物、通行测试。
+
+**Changes / 变更**
+
+- `editor/tools/`：新增 `extract_actors.py`（原版英雄头像、英雄与生物的冒险地图动画、生物
+  图标）、`mine_palette.py`（`.aop` → 分类树）、`mine_pass.py`（物体占位 → 通行位图）。
+  生成物 `editor/art/actors.js`、`editor/art/heroes/`、`editor/art/creature_icons/`、
+  `editor/data/palette.js`、`editor/data/pass.js` 随 APK 一起打包（仍不入库，按
+  `editor/README.md` 重新生成）。
+- 重新构建并更新 `editor/tools/ui_test.mjs`：覆盖原版分类树切换、放置英雄/怪物、
+  改英雄头像与职业、改怪物种类与数量、通行测试开关、新地图、未匹配条目的回退。
+
 ## 0.6.12
 
 The first-run import page gets the bestiary backdrop and larger buttons and text for phones; the

@@ -32,6 +32,18 @@ const TERR_BASE = ['water', 'grass', 'rough', 'swamp', 'lava', 'snow', 'sand', '
   'magic.death', 'magic.chaos', 'magic.nature', 'special.personal_combat'];
 const ROAD_RES = ['', 'gravel', 'dirt', 'cobblestone'];
 
+/* ---- original editor palette data + hero/creature actors + passability masks ---- */
+// data/palette.js (editor/tools/mine_palette.py): the original editor's metagroup/group tree and
+// which object model belongs to each group.  art/actors.js (extract_actors.py): hero portraits,
+// hero/creature map sprites and creature icons.  data/pass.js (mine_pass.py): the per-cell
+// impassable mask of every object model (from the original adv_object data).
+const PAL = (window.H4_PALETTE && window.H4_PALETTE.metagroups && window.H4_PALETTE.metagroups.length) ? window.H4_PALETTE : null;
+const ACT = (window.H4_ACTORS && window.H4_ACTORS.heroList) ? window.H4_ACTORS : null;
+const PASS = (window.H4_PASS && typeof window.H4_PASS === 'object') ? window.H4_PASS : null;
+const TOWN_LABEL = { life: '生命', order: '秩序', death: '死亡', chaos: '混乱', nature: '自然', might: '力量' };
+const TERRAIN_BLOCKED = { 0: 1, 4: 1, 9: 1, 10: 1 };   // water, lava, river water / lava
+const WALK_OVERRIDE = { bridge: 1 };                    // a bridge makes its water cells walkable
+
 function artImage(fn) {
   let im = ART_IMG.get(fn);
   if (!im) {
@@ -171,7 +183,7 @@ const TYPE_ICON = {
 
 const HERO_CLASS = {
   0: '骑士', 1: '牧师', 2: '领主', 3: '法师', 4: '死亡骑士', 5: '亡灵巫师',
-  6: '盗贼', 7: '术士', 8: '射手', 9: '德鲁伊', 10: '野蛮人', 255: '特殊英雄',
+  6: '盗贼', 7: '术士', 8: '射手', 9: '德鲁伊', 10: '野蛮人', 11: '战斗法师', 255: '特殊英雄',
 };
 
 const CATS = [
@@ -194,37 +206,209 @@ for (const c of CATS) if (c.types) for (const t of c.types) TYPE_CAT[t] = c.id;
 
 let ALL_ITEMS = [];
 let ITEM_BY_KEY = new Map();
-let CAT_RANK = {};
+let MODEL_ITEM = new Map();      // catalog model name -> palette item
+let HERO_ITEMS = [];             // the original heroes (one per portrait / hero keyword)
+let CREATURE_ITEMS = [];         // the 74 map creatures (creature ids 0..73)
+let PAL_TREE = [];               // [{name, groups: [{name, items}]}], the original editor's tree
 
 function shortModel(model) {
   const parts = String(model || '').split('.');
   return parts.length > 1 ? parts[parts.length - 1] : String(model || '对象');
 }
 
+/* ---- army bodies: map heroes and creature stacks ----
+   Map object bodies (h4c.js decodeMapBody):
+     hero:     [0..1] 09 00 | [2] owner | [3..4] 00 00 | [5] 01 | [6..7] 0a 00 | [8..9] portrait u16
+               | [10] class | [11] sex | [12] 00 | ... (name, bio, defaults)
+     creature: [0..1] 09 00 | [2] owner | [3..4] 00 00 | [5] 00 | version u16 | kind u16 | count u16
+               | artifacts... then more stacks (00 ...) or empty slots (FF); 7 slots in all.
+   Creature ids are the game's 0..73 (same order as table.creatures and the creature icons);
+   every creature army in the original maps has this same body, only kind / count vary. */
+const CREATURE_BODY_HEX = '0900020000000100260096000000ffffffffffff0000000200030073657100000000000000000000000000000000000000000000000000000000000000007f0300000200030073657100000000000000000000000000000000000000000000000000000000000000007f0300000200030073657100000000000000000000000000000000000000000000000000000000000000007f03000000000000ff0000';
+
+function isHeroArmy(o) { return !!(o && o.isArmy && o.raw && o.raw[5] === 1); }
+
+function heroBodyBase() {
+  // The catalog's blank hero ("英雄12": class 255, sex 255 = random) is the game's own blank
+  // hero body; the same bytes are the prefix of every hero placed in the original maps.
+  const cat = (CAT.heroes || []).find((h) => h.cls === 255 && h.sex === 255 && h.body) || (CAT.heroes || [])[0];
+  let b = null;
+  if (cat && cat.body) b = hexToBytes(cat.body);
+  if (!b || b.length < 20) {
+    b = new Uint8Array(344);
+    b.set([9, 0, 0, 0, 0, 1, 10, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0]);
+  }
+  return b;
+}
+function makeHeroBody(cls, sex, portrait) {
+  const b = heroBodyBase();
+  if (b.length < 20) b = new Uint8Array(344);
+  b[2] = 0;                                   // owner, set when placed
+  b[8] = (portrait == null ? 0xFFFF : portrait) & 0xFF;
+  b[9] = ((portrait == null ? 0xFFFF : portrait) >> 8) & 0xFF;
+  b[10] = cls == null ? 0xFF : cls & 0xFF;
+  b[11] = sex == null ? 0xFF : sex & 0xFF;
+  return b;
+}
+function heroFields(o) {
+  if (!isHeroArmy(o) || o.raw.length < 12) return null;
+  return { portrait: o.raw[8] | (o.raw[9] << 8), cls: o.raw[10], sex: o.raw[11] };
+}
+function makeCreatureBody(kind, count) {
+  const b = hexToBytes(CREATURE_BODY_HEX);
+  b[2] = 0;                                   // owner, set when placed
+  b[8] = kind & 0xFF; b[9] = (kind >> 8) & 0xFF;
+  b[10] = count & 0xFF; b[11] = (count >> 8) & 0xFF;
+  return b;
+}
+// The stacks of a creature army body: [{slot, empty, off, v, kind, count}] (up to 7 slots).
+function parseStacks(o) {
+  const raw = o && o.raw, out = [];
+  if (!o || !o.isArmy || !raw || raw.length < 8 || raw[5] === 1) return out;
+  let p = 5;
+  for (let i = 0; i < 7 && p < raw.length; i++) {
+    if (raw[p] === 0xFF) { out.push({ slot: i, empty: true, off: p }); p += 1; continue; }
+    if (raw[p] !== 0x00 || p + 7 > raw.length) break;
+    const v = raw[p + 1] | (raw[p + 2] << 8), kind = raw[p + 3] | (raw[p + 4] << 8), count = raw[p + 5] | (raw[p + 6] << 8);
+    out.push({ slot: i, empty: false, off: p, v, kind, count });
+    p += 7;
+    if (v >= 1) {
+      if (p + 2 > raw.length) break;
+      const n = raw[p] | (raw[p + 1] << 8); p += 2;
+      for (let k = 0; k < n && p + 2 <= raw.length; k++) {
+        const t = raw[p] | (raw[p + 1] << 8); p += 2;
+        if (t === 0x7C || t === 0xA6) p += 2;
+      }
+    }
+  }
+  return out;
+}
+function creatureName(kind) {
+  const c = ACT && ACT.creatures ? ACT.creatures[kind] : null;
+  return c ? c.name : ('生物 #' + kind);
+}
+
+// The map sprite (art/actors/*.webp + anchor-relative offsets) drawn for an army object.
+// Hero: the generic actor of its class+sex; special heroes through their portrait's actor.
+// Creature: the first stack's creature actor.
+function heroActor(o) {
+  if (!ACT || !isHeroArmy(o)) return null;
+  const f = heroFields(o);
+  if (!f) return null;
+  if (f.cls !== 255) return ACT.heroes[f.cls + '.' + f.sex] || ACT.heroes[f.cls + '.255'] || null;
+  const h = f.portrait !== 0xFFFF ? ACT.heroList.find((x) => x.portrait === f.portrait) : null;
+  if (h) {
+    if (h.actor && ACT.heroes[h.actor]) return ACT.heroes[h.actor];
+    if (h.special && ACT.specials[h.special]) return ACT.specials[h.special];
+  }
+  return null;
+}
+function creatureActor(o) {
+  if (!ACT || !o.isArmy || isHeroArmy(o)) return null;
+  const st = parseStacks(o)[0];
+  const c = st && !st.empty ? ACT.creatures[st.kind] : null;
+  return c || null;
+}
+function setHeroFields(o, cls, sex, portrait) {
+  if (!isHeroArmy(o) || o.raw.length < 12) return;
+  o.raw[8] = portrait & 0xFF; o.raw[9] = (portrait >> 8) & 0xFF;
+  o.raw[10] = cls & 0xFF; o.raw[11] = sex & 0xFF;
+}
+function applyHeroFields(o, cls, sex, portrait) {
+  if (!isHeroArmy(o) || o.raw.length < 12) return;
+  const before = snapObjects();
+  setHeroFields(o, cls, sex, portrait);
+  pushObjUndo(before);
+  markDirty(); updateSelPanel(); requestRender();
+}
+function applyStack(o, st, kind, count) {
+  if (!o.isArmy || !o.raw || st.empty || st.off + 7 > o.raw.length) return;
+  const before = snapObjects();
+  o.raw[st.off + 3] = kind & 0xFF; o.raw[st.off + 4] = (kind >> 8) & 0xFF;
+  o.raw[st.off + 5] = count & 0xFF; o.raw[st.off + 6] = (count >> 8) & 0xFF;
+  pushObjUndo(before);
+  markDirty(); updateSelPanel(); requestRender();
+}
+
 function buildPalette() {
-  ALL_ITEMS = [];
-  CATS.forEach((c, i) => { CAT_RANK[c.id] = i; });
-  // heroes first
-  (CAT.heroes || []).forEach((h, i) => {
-    const item = {
-      key: 'h:' + i, name: h.name || ('英雄' + (i + 1)), sub: '英雄 · ' + (HERO_CLASS[h.cls] || ('职业 ' + h.cls)),
-      icon: '🦸', type: 'hero', cat: 'hero', count: h.count, rank: i,
-      template: { model: '', modelRaw: null, kind: [], body: h.body, ownerAt: 2, isArmy: true, owner: null },
-    };
-    ALL_ITEMS.push(item);
-  });
+  // reuse the exported containers (window.__h4editor holds references to them)
+  ALL_ITEMS.length = 0; ITEM_BY_KEY.clear(); MODEL_ITEM.clear(); HERO_ITEMS.length = 0; CREATURE_ITEMS.length = 0; PAL_TREE.length = 0;
+  const add = (it) => { ALL_ITEMS.push(it); ITEM_BY_KEY.set(it.key, it); return it; };
   const models = (CAT.models || []).filter((m) => !EXCLUDED_TYPES.has(m.type));
-  models.sort((a, b) => String(a.model).localeCompare(String(b.model)));
   for (const m of models) {
-    const cat = TYPE_CAT[m.type] || 'other';
-    ALL_ITEMS.push({
+    const it = add({
       key: 'm:' + m.model, name: m.model, sub: TYPE_LABEL[m.type] || m.type, icon: TYPE_ICON[m.type] || '⬜',
       thumb: (ART && ART.models[m.model]) ? ('art/' + ART.models[m.model].f) : null,
-      type: m.type, cat, count: m.total, rank: 0,
+      type: m.type, count: m.total,
       template: { model: m.model, modelRaw: null, kind: m.kinds, body: m.body, ownerAt: m.ownerAt, isArmy: false, owner: null },
     });
+    MODEL_ITEM.set(m.model, it);
   }
-  for (const it of ALL_ITEMS) ITEM_BY_KEY.set(it.key, it);
+  if (ACT) {
+    // the original heroes: one palette item per hero (portrait + class + sex), image = portrait
+    for (const h of ACT.heroList) {
+      const body = bytesToHex(makeHeroBody(h.cls, h.sex, h.portrait));
+      const town = TOWN_LABEL[h.town] || h.town || '';
+      const cls = HERO_CLASS[h.cls] || ('职业 ' + h.cls);
+      const sex = h.sex === 0 ? '女' : h.sex === 1 ? '男' : '';
+      HERO_ITEMS.push(add({
+        key: 'hero:' + h.kw, name: h.name, sub: [town, cls, sex].filter(Boolean).join(' · '),
+        icon: '🦸', thumb: h.file ? ('art/' + h.file) : null, type: 'hero', count: null, hero: h,
+        template: { model: '', modelRaw: null, kind: [], body, ownerAt: 2, isArmy: true, owner: null },
+      }));
+    }
+    // the 74 map creatures: Chinese name, creature icon, a one-stack army body
+    for (let id = 0; id < 74; id++) {
+      const c = ACT.creatures[id];
+      if (!c) continue;
+      CREATURE_ITEMS.push(add({
+        key: 'creature:' + id, name: c.name, sub: '生物 · ' + (c.en || ('#' + id)), icon: '👾',
+        thumb: c.icon ? ('art/' + c.icon) : null, type: 'creature', count: null, creature: c,
+        template: { model: '', modelRaw: null, kind: [], body: bytesToHex(makeCreatureBody(id, 30)), ownerAt: 2, isArmy: true, owner: null },
+      }));
+    }
+  }
+  // The original editor's palette tree (metagroup -> group -> objects).  Groups the original
+  // keeps as hero / monster palettes (not object models) are filled from the hero / creature lists.
+  if (PAL) {
+    for (const mg of PAL.metagroups) {
+      const groups = [];
+      for (const g of mg.groups) {
+        let items;
+        if (g.heroes) items = HERO_ITEMS.slice();
+        else {
+          items = [];
+          const seen = new Set();
+          for (const n of (g.models || [])) {
+            const it = MODEL_ITEM.get(n);
+            if (it && !seen.has(it.key)) { seen.add(it.key); items.push(it); }
+          }
+          if (g.monsters) for (const it of CREATURE_ITEMS) items.push(it);
+        }
+        groups.push({ name: g.name, items });
+      }
+      PAL_TREE.push({ name: mg.name, groups });
+    }
+  } else {
+    // fallback when data/palette.js is missing: the old heuristic categories as one tree level
+    const byCat = new Map(CATS.map((c) => [c.id, []]));
+    for (const it of ALL_ITEMS) {
+      let cat = TYPE_CAT[it.type] || 'other';
+      if (it.type === 'hero') cat = 'hero';
+      if (it.type === 'creature') cat = 'creature';
+      if (byCat.has(cat)) byCat.get(cat).push(it);
+    }
+    PAL_TREE.push({ name: '全部', groups: [...byCat].filter(([, items]) => items.length).map(([id, items]) => ({ name: (CATS.find((c) => c.id === id) || {}).name || id, items })) });
+  }
+  // search text: names, type label, group names, plus a few aliases players may type
+  const ALIAS = { '神祠': '神符 shrine', '神符': '神祠 shrine', '方尖碑': '驱雾 obelisk', '宝物': 'art 宝', '矿': 'mine 矿', '生物': '怪物 creature', '怪物': '生物 creature', '英雄': 'hero', '城镇': '城堡 town', '城堡': '城镇 town' };
+  const groupOf = new Map();
+  for (const mg of PAL_TREE) for (const g of mg.groups) for (const it of g.items) if (!groupOf.has(it)) groupOf.set(it, mg.name + ' ' + g.name);
+  for (const it of ALL_ITEMS) {
+    let h = [it.name, it.sub, TYPE_LABEL[it.type] || '', it.type || '', it.template && it.template.model || '', groupOf.get(it) || '', it.hero ? (it.hero.en + ' ' + it.hero.kw + ' ' + (TOWN_LABEL[it.hero.town] || '')) : ''].join(' ');
+    for (const k in ALIAS) if (h.includes(k)) h += ' ' + ALIAS[k];
+    it.hay = h.toLowerCase();
+  }
 }
 
 /* ================================================================ state */
@@ -240,7 +424,8 @@ const S = {
   d: 12, ox: 0, oy: 0, fitD: 12,
   undo: [], redo: [],
   maps: [], mapsLoaded: false,
-  pal: { cat: 'all', q: '', page: 1 },
+  pal: { mg: 0, grp: 0, q: '', page: 1 },
+  pass: false,
   stroke: null,
 };
 const ptrs = new Map();
@@ -391,7 +576,7 @@ function drawRoadDot(cx, cy, d, road) {
 }
 
 function drawObject(o, cx, cy, d) {
-  const icon = o.isArmy ? '🦸' : (TYPE_ICON[o.kind && o.kind[0] && o.kind[0][1]] || '⬜');
+  const icon = o.isArmy ? (isHeroArmy(o) ? '🦸' : '👾') : (TYPE_ICON[o.kind && o.kind[0] && o.kind[0][1]] || '⬜');
   const s = clamp(d * 1.45, 11, 34);
   const r = Math.min(6, s * 0.24);
   const x = cx - s / 2, y = cy - s / 2;
@@ -421,6 +606,46 @@ function drawObject(o, cx, cy, d) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#fff';
   try { ctx.fillText(icon, cx, cy + s * 0.04); } catch (e) { /* ignore */ }
+}
+
+/* ---- passability test overlay ---- */
+const PASS_MASK_CACHE = new Map();
+function passMask(model) {
+  if (PASS_MASK_CACHE.has(model)) return PASS_MASK_CACHE.get(model);
+  let m = null;
+  const hex = PASS && PASS[model];
+  const meta = ART && ART.models[model];
+  if (hex && meta) m = { w: meta.fw, h: meta.fh, bytes: hexToBytes(hex) };
+  PASS_MASK_CACHE.set(model, m);
+  return m;
+}
+// Cells a hero on foot cannot enter: water/lava (rivers included), every cell an object marks
+// impassable (its adv_object mask, bit i = cell (i % w, i / w) of the footprint), armies, and
+// objects without a mask.  A bridge makes its own cells walkable again over water.
+function passabilityMap(level) {
+  const G = S.G, doc = S.doc, blocked = new Set();
+  const base = level * G.per;
+  for (let x = 0; x < G.N; x++) {
+    const f = G.first[x], e = G.end[x];
+    for (let y = f; y < e; y++) {
+      const t = doc.tiles[base + G.off[x] + (y - f)];
+      if (t && TERRAIN_BLOCKED[t.terrain]) blocked.add((x << 9) | y);
+    }
+  }
+  for (const o of doc.objects) {
+    if (o.level !== level) continue;
+    if (o.isArmy) { blocked.add((o.x << 9) | o.y); continue; }
+    const m = passMask(o.model);
+    const type = o.kind && o.kind[0] ? o.kind[0][1] : '';
+    if (!m) { blocked.add((o.x << 9) | o.y); continue; }
+    for (let i = 0; i < m.w * m.h; i++) {
+      const bx = o.x + (i % m.w), by = o.y + Math.floor(i / m.w);
+      if (bx < 0 || by < 0) continue;
+      if (m.bytes[i >> 3] & (1 << (i & 7))) blocked.add((bx << 9) | by);
+      else if (WALK_OVERRIDE[type]) blocked.delete((bx << 9) | by);
+    }
+  }
+  return blocked;
 }
 
 function render() {
@@ -471,13 +696,30 @@ function render() {
   for (let i = 0; i < doc.objects.length; i++) {
     const o = doc.objects[i];
     if (o.level !== lv || !cellOf(o.x, o.y)) continue;
-    const meta = (ART && !o.isArmy) ? ART.models[o.model] : null;
-    list.push({ o, meta, k: o.x + o.y + (meta ? (meta.fw - 1) + (meta.fh - 1) : 0), i });
+    let meta = null, actor = null;
+    if (o.isArmy) actor = isHeroArmy(o) ? heroActor(o) : creatureActor(o);
+    else meta = ART ? ART.models[o.model] : null;
+    list.push({ o, meta, actor, k: o.x + o.y + (meta ? (meta.fw - 1) + (meta.fh - 1) : 0), i });
   }
   list.sort((a, b) => (a.k - b.k) || (a.i - b.i));
   for (const it of list) {
     const o = it.o;
     const cx = ox + (o.y - o.x + 1) * d, cy = oy + (o.x + o.y + 1) * d / 2;
+    // armies: the original hero portrait actors / creature sprites; feet stand on the cell centre
+    if (it.actor) {
+      const a = it.actor;
+      const im = artImage(a.f);
+      if (im) {
+        const s = d / 32;
+        const dx = cx + a.x * s, dy = cy + a.y * s;
+        const dw = a.w * s, dh = a.h * s;
+        if (dx + dw < -8 || dx > W + 8 || dy + dh < -8 || dy > H + 8) continue;
+        ctx.imageSmoothingEnabled = s < 1;
+        ctx.drawImage(im, dx, dy, dw, dh);
+        ctx.imageSmoothingEnabled = true;
+        continue;
+      }
+    }
     let im = null;
     if (it.meta) {
       im = artImage(it.meta.f);
@@ -494,6 +736,26 @@ function render() {
     }
     if (cx < -40 || cx > W + 40 || cy < -40 || cy > H + 40) continue;
     drawObject(o, cx, cy, d);
+  }
+  // passability test overlay: red diamonds = cells a hero on foot cannot enter
+  if (S.pass) {
+    const blocked = passabilityMap(lv);
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,64,64,0.42)';
+    for (let x = 0; x < G.N; x++) {
+      const f = G.first[x], e = G.end[x];
+      const y0 = Math.max(f, Math.ceil(x + ux0), Math.ceil(vy0 - x));
+      const y1 = Math.min(e - 1, Math.floor(x + ux1), Math.floor(vy1 - x));
+      for (let y = y0; y <= y1; y++) {
+        if (!blocked.has((x << 9) | y)) continue;
+        const bx = ox + (y - x) * d, by = oy + (x + y) * d / 2;
+        const cx = bx + d, cy = by + d / 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - d / 2); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d / 2); ctx.lineTo(cx - d, cy);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.restore();
   }
   // selection (diamond around the object's cell)
   if (S.sel && S.sel.level === lv && cellOf(S.sel.x, S.sel.y)) {
@@ -601,8 +863,11 @@ function placeAt(cell) {
   if (o.ownerAt != null) {
     let c;
     if (S.placeOwner === 'auto') {
-      const t = o.isArmy ? 'hero' : (o.kind && o.kind[0] ? String(o.kind[0][1]) : '');
-      c = (t === 'hero' || t === 'town' || t === 'random_town') ? 0 : 6;
+      if (o.isArmy) c = isHeroArmy(o) ? 0 : 6;
+      else {
+        const t = o.kind && o.kind[0] ? String(o.kind[0][1]) : '';
+        c = (t === 'town' || t === 'random_town') ? 0 : 6;
+      }
     } else c = S.placeOwner;
     setOwner(o, c);
     o.owner = c;
@@ -981,6 +1246,47 @@ function ownerChipsHtml(current, attr) {
   return list.map((c) => `<button class="owner-chip${current === c.v ? ' active' : ''}" ${attr}="${c.v}"><span class="dot" style="background:${c.css}"></span>${c.name}</button>`).join('');
 }
 
+/* hero editing: pick one of the original heroes (portrait + class + sex), or adjust class / sex
+   on their own; portrait id is written at raw[8..9], class raw[10], sex raw[11]. */
+function heroInfo(o) {
+  const f = heroFields(o) || { cls: 255, sex: 255, portrait: 0xFFFF };
+  const h = (ACT && f.portrait !== 0xFFFF) ? ACT.heroList.find((x) => x.portrait === f.portrait) : null;
+  return { f, h };
+}
+function heroPickerHtml(o) {
+  const { f } = heroInfo(o);
+  if (!ACT) return '<div class="obj-over">缺少 art/actors.js（英雄头像数据），无法选择原版英雄</div>';
+  const cur = ACT.heroList.find((h) => h.cls === f.cls && h.sex === f.sex && h.portrait === f.portrait)
+    || (f.portrait !== 0xFFFF ? ACT.heroList.find((h) => h.portrait === f.portrait) : null);
+  let opts = `<option value=""${cur ? '' : ' selected'}>随机英雄（按职业 / 性别在游戏里生成）</option>`;
+  for (const h of ACT.heroList) {
+    opts += `<option value="${esc(h.kw)}"${cur === h ? ' selected' : ''}>${esc(h.name)} · ${esc(TOWN_LABEL[h.town] || h.town || '')} ${esc(HERO_CLASS[h.cls] || '')}</option>`;
+  }
+  let clsOpts = '';
+  for (const k of Object.keys(HERO_CLASS)) clsOpts += `<option value="${k}"${f.cls === +k ? ' selected' : ''}>${esc(HERO_CLASS[k])}</option>`;
+  clsOpts += `<option value="255"${f.cls === 255 ? ' selected' : ''}>特殊英雄（255）</option>`;
+  const sexOpts = [[0, '女'], [1, '男'], [255, '随机']].map(([v, n]) => `<option value="${v}"${f.sex === v ? ' selected' : ''}>${n}</option>`).join('');
+  return `<div class="row"><span class="lab">原版英雄</span><select class="sel" id="hero-pick">${opts}</select></div>
+    <div class="row"><span class="lab">职业</span><select class="sel" id="hero-cls">${clsOpts}</select><span class="lab">性别</span><select class="sel" id="hero-sex">${sexOpts}</select></div>
+    <div class="obj-over">头像编号 ${f.portrait === 0xFFFF ? '随机（0xFFFF）' : '#' + f.portrait}${f.cls === 255 ? ' · 特殊英雄没有常规地图动作，可能用通用小人' : ''}；选“原版英雄”会同时套用其职业、性别和头像。</div>`;
+}
+function creatureEditorHtml(o) {
+  const stackList = parseStacks(o).filter((s) => !s.empty);
+  if (!stackList.length) return '<div class="obj-over">这个部队没有可编辑的生物堆</div>';
+  const kindOpts = (sel) => {
+    let out = '';
+    for (let id = 0; id < 74; id++) out += `<option value="${id}"${id === sel ? ' selected' : ''}>${esc(creatureName(id))}</option>`;
+    return out;
+  };
+  const actIcons = ACT ? ACT.creatures : {};
+  const rows = stackList.map((s) => {
+    const c = actIcons[s.kind];
+    const ico = c && c.icon ? `<img src="art/${esc(c.icon)}" alt="">` : '👾';
+    return `<div class="stack-row"><span class="si">${ico}</span><select class="sel" data-stack-kind="${s.slot}">${kindOpts(s.kind)}</select><input class="num" type="number" min="0" max="65535" step="1" inputmode="numeric" data-stack-count="${s.slot}" value="${s.count}"></div>`;
+  }).join('');
+  return rows + `<div class="obj-over">生物堆：改兵种或数量即写入地图（数量 0 在游戏里表示随机数量）。</div>`;
+}
+
 function updateSelPanel() {
   const box = $('sel-box');
   if (!S.doc) {
@@ -995,15 +1301,35 @@ function updateSelPanel() {
     box.innerHTML = '未选中对象。<br><span class="dim">轻点地图上的对象查看 / 修改；单指拖动平移，双指缩放。</span>';
     return;
   }
-  const typeName = o.isArmy ? 'hero' : (o.kind && o.kind[0] ? o.kind[0][1] : '');
-  const label = o.isArmy ? '英雄部队' : TYPE_LABEL[typeName] || typeName || '对象';
-  const title = o.isArmy ? '英雄（部队）' : shortModel(o.model);
-  const icon = o.isArmy ? '🦸' : (TYPE_ICON[typeName] || '⬜');
   const hits = S.doc.objects.filter((q) => q.level === o.level && q.x === o.x && q.y === o.y);
+  let label, title, iconHtml, extra = '';
+  if (o.isArmy) {
+    if (isHeroArmy(o)) {
+      const { f, h } = heroInfo(o);
+      label = '英雄部队';
+      title = (h && f.cls !== 255) ? h.name
+        : (f.cls === 255 ? ((h && h.name) || '特殊英雄') : (HERO_CLASS[f.cls] || ('职业 ' + f.cls)) + (f.sex === 0 ? '（女）' : f.sex === 1 ? '（男）' : '（随机）'));
+      iconHtml = (h && h.file) ? `<img src="art/${esc(h.file)}" alt="">` : '🦸';
+      extra = heroPickerHtml(o);
+    } else {
+      label = '怪物部队';
+      const st = parseStacks(o).find((s) => !s.empty);
+      title = st ? creatureName(st.kind) : '怪物部队';
+      const c = st && ACT ? ACT.creatures[st.kind] : null;
+      iconHtml = (c && c.icon) ? `<img src="art/${esc(c.icon)}" alt="">` : '👾';
+      extra = creatureEditorHtml(o);
+    }
+  } else {
+    const typeName = o.kind && o.kind[0] ? o.kind[0][1] : '';
+    label = TYPE_LABEL[typeName] || typeName || '对象';
+    title = shortModel(o.model);
+    iconHtml = TYPE_ICON[typeName] || '⬜';
+  }
   box.className = 'sel-box';
-  let html = `<div class="sel-head"><div class="sel-icon">${icon}</div><div><div class="sel-name">${esc(title)}</div>
+  let html = `<div class="sel-head"><div class="sel-icon">${iconHtml}</div><div><div class="sel-name">${esc(title)}</div>
     <div class="sel-sub">${esc(label)} · 位置 x=${o.x}, y=${o.y}${o.level ? ' · 地下' : ''}</div></div></div>`;
   if (!o.isArmy) html += `<div class="sel-sub">${esc(o.model)}</div>`;
+  html += extra;
   if (o.ownerAt != null) {
     html += `<div class="row"><span class="lab">归属</span>${ownerChipsHtml(o.owner, 'data-owner')}</div>`;
   } else {
@@ -1040,35 +1366,36 @@ function syncTerrainUI() {
 
 /* ================================================================ palette UI */
 
+function currentPalGroup() {
+  if (!PAL_TREE.length) return null;
+  const mg = PAL_TREE[clamp(S.pal.mg | 0, 0, PAL_TREE.length - 1)];
+  const grp = mg.groups[clamp(S.pal.grp | 0, 0, mg.groups.length - 1)];
+  return grp || null;
+}
+
 function paletteItems() {
   const q = S.pal.q.trim().toLowerCase();
-  const cat = S.pal.cat;
-  let items = ALL_ITEMS.filter((it) => {
-    if (cat !== 'all' && it.cat !== cat) return false;
-    if (!q) return true;
-    return (it.name + ' ' + it.sub + ' ' + it.type + ' ' + (TYPE_LABEL[it.type] || '')).toLowerCase().includes(q);
-  });
-  if (cat === 'all') {
-    items = items.slice().sort((a, b) => {
-      const ra = CAT_RANK[a.cat] || 0, rb = CAT_RANK[b.cat] || 0;
-      if (ra !== rb) return ra - rb;
-      if (a.cat === 'hero') return a.rank - b.rank;
-      return String(a.name).localeCompare(String(b.name));
-    });
-  } else if (cat === 'hero') {
-    items = items.slice().sort((a, b) => a.rank - b.rank);
-  } else {
-    items = items.slice().sort((a, b) => String(a.type).localeCompare(String(b.type)) || (b.count || 0) - (a.count || 0) || String(a.name).localeCompare(String(b.name)));
+  if (q) {
+    const toks = q.split(/\s+/).filter(Boolean);
+    return ALL_ITEMS.filter((it) => toks.every((t) => it.hay.includes(t)));
   }
-  return items;
+  const g = currentPalGroup();
+  return g ? g.items : [];
 }
 
 const PAL_PAGE = 40;  // object-palette items per page
 
 function renderPalette() {
-  const chips = $('obj-cats');
-  chips.innerHTML = CATS.filter((c) => c.id !== 'other' || ALL_ITEMS.some((it) => it.cat === 'other')).map((c) =>
-    `<button class="chip${S.pal.cat === c.id ? ' active' : ''}" data-cat="${c.id}">${esc(c.name)}</button>`).join('');
+  const q = S.pal.q.trim();
+  const tree = $('obj-tree');
+  if (tree) tree.classList.toggle('hidden', !!q);
+  if (!q) {
+    const mg = PAL_TREE[clamp(S.pal.mg | 0, 0, PAL_TREE.length - 1)];
+    if (mg) S.pal.grp = clamp(S.pal.grp | 0, 0, mg.groups.length - 1);
+    const mgs = $('obj-mgs'), grs = $('obj-groups');
+    if (mgs) mgs.innerHTML = PAL_TREE.map((m, i) => `<button class="chip mg${S.pal.mg === i ? ' active' : ''}" data-mg="${i}">${esc(m.name)}</button>`).join('');
+    if (grs) grs.innerHTML = mg ? mg.groups.map((g, i) => `<button class="chip${S.pal.grp === i ? ' active' : ''}" data-grp="${i}">${esc(g.name)}</button>`).join('') : '';
+  }
   const items = paletteItems();
   const total = items.length;
   const pages = Math.max(1, Math.ceil(total / PAL_PAGE));
@@ -1080,7 +1407,7 @@ function renderPalette() {
     const pic = it.thumb ? `<img src="${it.thumb}" alt="">` : it.icon;
     return `<div class="obj-item${active}" data-key="${esc(it.key)}"><span class="oi">${pic}</span><div class="ot"><div class="on">${esc(it.name)}</div><div class="om">${esc(it.sub)}</div></div><span class="oc">${it.count != null ? it.count : ''}</span></div>`;
   }).join('');
-  if (!total) html += `<div class="obj-more">没有匹配的对象</div>`;
+  if (!total) html += `<div class="obj-more">${q ? '没有匹配的对象' : '这个分类里没有可放置的对象'}</div>`;
   $('obj-list').innerHTML = html;
   const pager = $('obj-pager');
   if (!total) { pager.innerHTML = ''; return; }
@@ -1474,6 +1801,12 @@ function bindEvents() {
   $('btn-save').addEventListener('click', doSave);
   $('btn-saveas').addEventListener('click', () => saveAsDialog());
   $('btn-test').addEventListener('click', testMap);
+  $('btn-pass').addEventListener('click', () => {
+    S.pass = !S.pass;
+    $('btn-pass').classList.toggle('active', S.pass);
+    toast(S.pass ? '通行测试：红色格子英雄无法步行通过（水域、熔岩、建筑、树木、山川、部队等）' : '已关闭通行测试');
+    requestRender();
+  });
   $('btn-undo').addEventListener('click', undo);
   $('btn-redo').addEventListener('click', redo);
   $('btn-exit').addEventListener('click', () => {
@@ -1520,6 +1853,33 @@ function bindEvents() {
     }
   });
 
+  // hero / creature army editing in the selection panel
+  $('sel-box').addEventListener('change', (e) => {
+    const o = S.sel;
+    if (!o || !o.isArmy) return;
+    const t = e.target;
+    if (t.id === 'hero-pick') {
+      const h = ACT ? ACT.heroList.find((x) => x.kw === t.value) : null;
+      if (h) applyHeroFields(o, h.cls, h.sex, h.portrait);
+      else applyHeroFields(o, 255, 255, 0xFFFF);
+      return;
+    }
+    if (t.id === 'hero-cls' || t.id === 'hero-sex') {
+      const f = heroFields(o);
+      if (!f) return;
+      applyHeroFields(o, t.id === 'hero-cls' ? +t.value : f.cls, t.id === 'hero-sex' ? +t.value : f.sex, f.portrait);
+      return;
+    }
+    if (t.dataset.stackKind != null || t.dataset.stackCount != null) {
+      const slot = +(t.dataset.stackKind != null ? t.dataset.stackKind : t.dataset.stackCount);
+      const st = parseStacks(o).find((s) => s.slot === slot);
+      if (!st || st.empty) return;
+      if (t.dataset.stackKind != null) applyStack(o, st, +t.value, st.count);
+      else applyStack(o, st, st.kind, clamp(t.value | 0, 0, 65535));
+      return;
+    }
+  });
+
   // terrain panel
   $('terrain-grid').addEventListener('click', (e) => {
     const b = e.target.closest('[data-idx]');
@@ -1541,12 +1901,17 @@ function bindEvents() {
     syncTerrainUI();
   });
 
-  // palette
-  $('obj-cats').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-cat]');
+  // palette: the original editor's tree (metagroup chips -> group chips -> objects), or search
+  $('obj-mgs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mg]');
     if (!b) return;
-    S.pal.cat = b.dataset.cat;
-    S.pal.page = 1;
+    S.pal.mg = +b.dataset.mg; S.pal.grp = 0; S.pal.page = 1;
+    renderPalette();
+  });
+  $('obj-groups').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-grp]');
+    if (!b) return;
+    S.pal.grp = +b.dataset.grp; S.pal.page = 1;
     renderPalette();
   });
   $('obj-list').addEventListener('click', (e) => {
@@ -1575,12 +1940,11 @@ function bindEvents() {
   const search = $('obj-search');
   search.addEventListener('input', () => {
     S.pal.q = search.value || '';
-    if (S.pal.cat !== 'all' && S.pal.cat !== 'hero') { S.pal.cat = 'all'; }
     S.pal.page = 1;
     renderPalette();
   });
   $('obj-clear').addEventListener('click', () => {
-    search.value = ''; S.pal.q = ''; S.pal.cat = 'all'; S.pal.page = 1; renderPalette();
+    search.value = ''; S.pal.q = ''; S.pal.page = 1; renderPalette();
   });
   $('place-owner').addEventListener('click', (e) => {
     const b = e.target.closest('[data-powner]');
@@ -1613,7 +1977,9 @@ function bindEvents() {
 }
 
 // Dev/test hook: lets the automated UI smoke test inspect state without reaching into the closure.
-window.__h4editor = { S, fitView, requestRender, TOKEN: 'H4EDITOR', PAL_PAGE, setZoomPct, zoomPct, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP };
+window.__h4editor = { S, fitView, requestRender, TOKEN: 'H4EDITOR', PAL_PAGE, setZoomPct, zoomPct, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP,
+  paletteItems, currentPalGroup, PAL_TREE, ALL_ITEMS, HERO_ITEMS, CREATURE_ITEMS, parseStacks, passabilityMap, heroFields, isHeroArmy,
+  act: ACT, pal: PAL, pass: PASS };
 
 function init() {
   buildPalette();
