@@ -1,4 +1,4 @@
-# ReHoMM4 手机版 · 英雄无敌 IV 安卓重编译移植
+# ReHoMM4 · 英雄无敌 IV 安卓 / Linux 重编译移植
 
 **简体中文** | [English](README.en.md)
 
@@ -17,7 +17,8 @@
 一起放到 Android 手机上**原生运行**——游戏代码被重编译成 C++，由 SDL3 + D3D/DXVK 渲染，
 **不是模拟器**，没有 JIT 和解释器，和手机原生程序一样启动和运行。
 
-目前支持 arm64 安卓手机/平板（Android 10 及以上），单 APK 安装，无需 root。
+目前支持 arm64 安卓手机/平板（Android 10 及以上），单 APK 安装，无需 root；同时提供
+**Linux x86-64 桌面版**（`.tar.gz`，见下文「Linux 桌面版」）。
 
 ## 截图
 
@@ -150,11 +151,42 @@
 
 主菜单 → 多人游戏 → **Direct TCP/IP**，输入对方 IP 即可（需同一局域网或公网可达）。
 
+## Linux 桌面版（x86-64）
+
+与手机版同一套代码（0.7.0 起，含 0.6.17 的全部改动：首页原版丝带按钮 + 新图标、中文界面与
+设置五页等），发布为 `HeroesIV-linux-x86_64.tar.gz`。标题画面左下角是「设置」原版丝带按钮
+（木轮图标；地图编辑器是安卓 WebView 应用，桌面版暂不含）。
+
+1. 下载并解压 `HeroesIV-linux-x86_64.tar.gz`，进入 `ReHoMM4/` 目录；
+2. 运行 `./ReHoMM4`。首次运行由内置安装器把 GOG 离线安装包（放在 `~/Downloads`）
+   解压到 `~/.local/share/ReHoMM4/game`；也可以直接把现成的游戏目录放到
+   `~/.local/share/ReHoMM4/game`（里面要有 `heroes4.exe` 或 `h4mod.exe`）；
+3. 存档与设置保存在 `~/.local/share/ReHoMM4/player`。Steam Deck 用法见包内
+   `README.txt`（`./install-desktop-entry.sh` 可把它加入桌面菜单）。
+
+要求：x86-64 Linux，glibc ≥ 2.36（Debian 12 / Ubuntu 23.10+ / SteamOS 3），X11 或
+XWayland（Wayland 桌面）以及 Vulkan 驱动；没有 Vulkan 时可用
+`SDL_RENDER_DRIVER=software ./ReHoMM4` 走 SDL 的软件渲染。
+
+已在 WSLg（Windows 11 的 WSL2 图形桌面 + Debian 12 rootfs，2560×1600 全屏，软件渲染）
+上实跑：3DO 开场动画正常播放；跳过开场后进入标题画面，中文界面、左下角「设置」原版丝带
+按钮与木轮图标都正常显示（地图编辑器为安卓专属，桌面版暂无）。
+
+## 鸿蒙（HarmonyOS）进展
+
+尚未提供鸿蒙版。本机装有 DevEco Studio 6 与 API 26 SDK（含 `openharmony/native` NDK），
+但没有鸿蒙真机或模拟器（`hdc list targets` 为空）。移植还需要先补齐三块平台层：
+SDL 3.4.20 没有 OpenHarmony 的视频/音频后端（需换用带 OHOS 后端的 SDL 或自行实现）、
+dxvk-native 与 x86recomp 运行时没有 OpenHarmony 平台层（窗口/输入/线程/内存/安装器），
+以及 HAP 打包与 ArkTS 外壳。工作量大，留待后续。
+
 ## 已测试
 
 - 联想拯救者 Y700（Lenovo TB323FU），骁龙 8 Elite，Android 16：标题菜单、设置、
   安装器、导入数据包、进入游戏均正常；
-- 其他 arm64 Android 10+ 设备理论上可用，欢迎反馈。
+- 其他 arm64 Android 10+ 设备理论上可用，欢迎反馈；
+- Linux x86-64 桌面版：在 WSLg（Debian 12 rootfs）上验证了启动、开场与标题画面
+  （丝带按钮、新图标、中文界面），见上节；Steam Deck 等真机欢迎反馈。
 
 ## 已知问题
 
@@ -175,6 +207,12 @@
 cd platforms/android
 ./gradlew assembleRelease
 ```
+
+Linux x86-64（Steam Deck / 桌面目标）走上游流程：准备宿主机工具后由
+`platforms/deps.sh linux-x86_64` 拉齐交叉依赖，再由 `platforms/build.sh linux-x86_64`
+构建并用 `platforms/linux/package.sh` 打成 `.tar.gz`（产物在
+`.cache/outputs/linux-x86_64/dist/`）。我们这次在 WSL（Ubuntu 22.04）里用 clang-14 +
+lld-14 与 Debian 12 sysroot（`platforms/linux/sysroot.py`）配置 `h4/` 构建、再打包。
 
 库源码在 `h4/`，安装器在 `h4/src/install/`，中文词表在 `h4/ui_text/zh.json`，
 内嵌字体在 `h4/fonts/`。详见上游文档。

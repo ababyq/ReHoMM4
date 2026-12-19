@@ -1,4 +1,4 @@
-# ReHoMM4 for Android · Heroes of Might and Magic IV, recompiled
+# ReHoMM4 · Heroes of Might and Magic IV, recompiled for Android and Linux
 
 [简体中文](README.md) | **English**
 
@@ -19,7 +19,9 @@ Heroes of Might and Magic IV: Complete, together with the Chinese mod **东方�
 recompiled to C++ and rendered with SDL3 + D3D/DXVK. **It is not an emulator**: no JIT, no
 interpreter, it starts and runs like a native app.
 
-arm64 phones and tablets, Android 10+. One APK, no root.
+arm64 phones and tablets, Android 10+. One APK, no root. A **Linux x86-64 desktop
+build** (`HeroesIV-linux-x86_64.tar.gz`) is also provided — see "Linux desktop build"
+below.
 
 ## Screenshots
 
@@ -168,11 +170,48 @@ unpacked; the installer puts it in
 Main menu → Multiplayer → **Direct TCP/IP**, enter the other side's IP address (same LAN or a
 reachable network).
 
+## Linux desktop build (x86-64)
+
+The same code as the Android app (since 0.7.0, including everything in 0.6.17: the original
+parchment ribbon buttons with the new icons, the Chinese interface, the five settings tabs,
+cheats, ...), published as `HeroesIV-linux-x86_64.tar.gz`. On Linux the title screen's lower
+left shows the "设置" (Settings) parchment ribbon with the wheel icon; the map editor is an
+Android WebView app and is not part of the desktop build.
+
+1. Download and unpack `HeroesIV-linux-x86_64.tar.gz`; `cd ReHoMM4/`;
+2. run `./ReHoMM4`. On first start the built-in installer unpacks the GOG offline installer
+   from `~/Downloads` into `~/.local/share/ReHoMM4/game`; or put an existing game folder there
+   (it must contain `heroes4.exe` or `h4mod.exe`);
+3. saves and settings live in `~/.local/share/ReHoMM4/player`. Steam Deck notes are in the
+   package's `README.txt` (`./install-desktop-entry.sh` adds it to the desktop menu).
+
+Requirements: x86-64 Linux, glibc ≥ 2.36 (Debian 12 / Ubuntu 23.10+ / SteamOS 3), X11 or
+XWayland (Wayland desktops) and a Vulkan driver; without Vulkan use
+`SDL_RENDER_DRIVER=software ./ReHoMM4` (SDL's software renderer).
+
+Checked on WSLg (Windows 11 WSL2 desktop + Debian 12 rootfs, 2560×1600 fullscreen, software
+rendering): the 3DO intro movie plays; with the intro skipped the title screen appears with
+the Chinese interface and the bottom-left "设置" parchment ribbon with the wheel icon (the map
+editor is Android-only, so the desktop build has no editor button).
+
+## HarmonyOS status
+
+There is no HarmonyOS build yet. DevEco Studio 6 and the API 26 SDK (including the
+`openharmony/native` NDK) are installed on the build machine, but no HarmonyOS device or
+emulator is attached (`hdc list targets` is empty). Porting also needs three platform layers
+first: SDL 3.4.20 has no OpenHarmony video/audio backend (use an SDL with the OHOS backend or
+write one), dxvk-native and the x86recomp runtime have no OpenHarmony platform layer
+(window/input/threads/memory/installer), plus HAP packaging and an ArkTS shell. That is a
+large piece of work left for later.
+
 ## Tested
 
 - Lenovo Legion Y700 (Lenovo TB323FU), Snapdragon 8 Elite, Android 16: title menu, settings,
   installer, zip import and playing all work;
-- Other arm64 Android 10+ devices should work as well — reports welcome.
+- Other arm64 Android 10+ devices should work as well — reports welcome;
+- Linux x86-64 desktop build: WSLg (Debian 12 rootfs) boot, intro and title screen (ribbon
+  buttons, new icons, Chinese interface) verified as described above; Steam Deck and other
+  real machines welcome reports.
 
 ## Known issues
 
@@ -193,6 +232,13 @@ Android SDK/NDK, CMake, Ninja and the upstream dependencies (see `platforms/`):
 cd platforms/android
 ./gradlew assembleRelease
 ```
+
+Linux x86-64 (the Steam Deck / desktop target) uses the upstream flow: fetch the cross
+dependencies with `platforms/deps.sh linux-x86_64`, build with `platforms/build.sh
+linux-x86_64` and pack with `platforms/linux/package.sh` (result in
+`.cache/outputs/linux-x86_64/dist/`). This build was configured in WSL (Ubuntu 22.04) with
+clang-14 + lld-14 and the Debian 12 sysroot (`platforms/linux/sysroot.py`), built with Ninja
+and packed by `platforms/linux/package.sh`.
 
 The library sources are in `h4/`, the installer in `h4/src/install/`, the Chinese word list in
 `h4/ui_text/zh.json`, the embedded fonts in `h4/fonts/` — see the upstream documentation.

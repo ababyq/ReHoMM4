@@ -2,6 +2,21 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.7.0
+
+A **Linux x86-64 desktop build** joins the Android APK: the same code as 0.6.17 (the title screen's original parchment ribbon buttons with the new hand-drawn icons — 地图编辑器 + 设置 on Android, the 设置 ribbon with the wheel icon on Linux; the map editor stays Android-only; the Chinese interface, the five settings tabs, cheats and the rest), packaged as `HeroesIV-linux-x86_64.tar.gz` (the Steam Deck / desktop target upstream). It ran and was checked on WSLg (Debian 12 rootfs, 2560×1600 fullscreen, SDL software renderer). A **HarmonyOS** port is not included yet: the DevEco Studio 6 / API 26 SDK is on the build machine, but there is no HarmonyOS device attached, and the current SDL 3.4.20, dxvk-native and x86recomp have no OpenHarmony platform layers (see the README's HarmonyOS section).
+
+**New / 新增**
+
+- **Linux x86-64 桌面版**（`HeroesIV-linux-x86_64.tar.gz`，约 41 MB）：解压后 `./ReHoMM4` 即可；与手机版同一套代码（0.6.17 的全部改动：首页原版丝带按钮 + 新图标、中文界面、设置五页、金手指等）。需要 x86-64 Linux、glibc ≥ 2.36（Debian 12 / Ubuntu 23.10+ / SteamOS 3）、X11 或 XWayland 与 Vulkan；没有 Vulkan 时可用 `SDL_RENDER_DRIVER=software ./ReHoMM4` 走 SDL 软件渲染。标题画面左下角是「设置」原版丝带按钮（木轮图标）；地图编辑器是安卓 WebView 应用，桌面版暂无。
+- 已在 **WSLg**（Windows 11 WSL2 + Debian 12 rootfs，2560×1600 全屏，`SDL_RENDER_DRIVER=software`）实跑：3DO 开场动画正常；跳过开场后进入标题画面，中文界面、左下角「设置」原版丝带按钮与木轮图标都正常显示。把现有游戏目录放到 `~/.local/share/ReHoMM4/game`（或首次运行时用内置安装器从 GOG 离线安装包安装）即可直接开玩。
+- 鸿蒙（HarmonyOS）评估：本机装有 DevEco Studio 6 与 API 26 SDK（含 `openharmony/native` NDK），但 `hdc list targets` 为空（无真机/模拟器）；依赖里 SDL 3.4.20 没有 OpenHarmony 视频/音频后端，dxvk-native 与 x86recomp 也没有 OpenHarmony 平台层，需要先补齐这三块（详见 README），本版未提供鸿蒙版。
+
+**Changes / 改动**
+
+- `README.md` / `README.en.md`：新增「Linux 桌面版」章节与鸿蒙版进展说明，更新「已测试」与构建说明。
+- 游戏代码与 0.6.17 相同，仅 `VERSION` 升到 0.7.0（Android APK 与 Linux 包由同一提交重建）。
+
 ## 0.6.17
 
 The title screen's ribbon buttons now carry the new icons (the scroll and quill for the map editor, the carved wooden wheel for the settings); the ribbons are about 12% smaller and the labels one size smaller again.
