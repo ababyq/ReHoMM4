@@ -1676,7 +1676,7 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
           const std::string glyph = id == "sync" ? "☁" : id == "editor" ? "🗺" : "⚙";
           items.push_back({id, label, glyph});
         }
-        g_gear = app_ui::MenuBanners(items, 300, 12, lang, &g_menu_hits);
+        g_gear = app_ui::MenuBanners(items, 264, 12, lang, &g_menu_hits);
       } else {
         g_menu_hits.clear();
         std::vector<std::string> glyphs;

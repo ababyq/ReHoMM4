@@ -2,6 +2,20 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.17
+
+The title screen's ribbon buttons now carry the new icons (the scroll and quill for the map editor, the carved wooden wheel for the settings); the ribbons are about 12% smaller and the labels one size smaller again.
+
+**New / 新增**
+
+- 标题画面左下角的两个丝带按钮换成新的手绘图标：**地图编辑器** = 羊皮纸卷轴 + 羽毛笔，**设置** = 雕花木轮。
+- 丝带整体缩小约 12%（300 → 264 设计像素宽），文字再小一档（28 → 24 设计像素），与右边原版按钮的比例更协调。
+
+**Changes / 改动**
+
+- `editor/tools/make_menu_art.py`：图标来源换为新图（`.cache/menu_icons/map.png` 267×256、`wheel.png` 245×256），`h4/art/menu_art.h4ma` 重生成（296,438 B）；预览的丝带宽度/字号与 `ui.cpp` 同步（`BANNER_W`、`LABEL_PX`）。
+- `h4/src/menu_button_drawn.cpp`：`MenuBanners(items, 264, 12, …)`；`h4/src/app_ui/ui.cpp`：标签字体 `UiPixels(24)`。
+
 ## 0.6.16
 
 The title screen's lower left corner now holds the map editor and the settings as the game's own menu buttons: the original title menu's parchment scroll ribbons, with the icons resting on their top edge (the scroll and quill for the map editor, the wheel for the settings). In the game (the frame's top right corner) only the settings remain.

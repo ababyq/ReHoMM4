@@ -32,6 +32,8 @@ ICONS = os.path.join(ROOT, ".cache", "menu_icons")
 OUT = os.path.join(ROOT, "h4", "art", "menu_art.h4ma")
 
 ICON_H = 256  # stored height of the two icons; the app scales them to its frame
+BANNER_W = 264  # the banners' width in design pixels (app_ui::MenuBanners' width)
+LABEL_PX = 24   # the labels' font size in design pixels
 
 
 def warm(r, g, b):
@@ -199,9 +201,9 @@ def preview(ribbon, map_ic, wheel_ic):
         im = Image.new("RGBA", (1280, 1024), (40, 70, 40, 255))
     # the frame is 1280 wide here: MenuBanners at (menu_left+10, 1024-16) in a 1634-wide
     # frame, i.e. x=187 in frame terms; the picture is placed by its bottom-left corner,
-    # width = 300 design * 1.16 + 2*7 design * 1.16
+    # width = BANNER_W design * 1.16 + 2*6 design * 1.16
     k = 1.16
-    RW = int(round(300 * k + 2 * 7 * k))
+    RW = int(round(BANNER_W * k + 2 * 6 * k))
     RH = int(round(ribbon.height * RW / float(ribbon.width)))
     ED = int(round(84 * k))
     FOOT = 17 * RH / 75.0
@@ -225,7 +227,7 @@ def preview(ribbon, map_ic, wheel_ic):
     crop = crop.resize((crop.width * 2, crop.height * 2), Image.LANCZOS)
     dr = ImageDraw.Draw(crop)
     try:
-        font = ImageFont.truetype(r"C:\Windows\Fonts\msyhbd.ttc", int(round(28 * k * 2)))
+        font = ImageFont.truetype(r"C:\Windows\Fonts\msyhbd.ttc", int(round(LABEL_PX * k * 2)))
     except Exception:
         font = None
     if font:

@@ -763,7 +763,7 @@ Picture MenuBanners(const std::vector<MenuItem>& items, int width, int gap, cons
   p.w = wi;
   p.h = hi;
   p.argb.assign(size_t(wi) * size_t(hi), 0);
-  const Writer label_w(UiPixels(28), lang, true);
+  const Writer label_w(UiPixels(24), lang, true);
   if (hits) hits->clear();
   for (int i = 0; i < n; ++i) {
     const float top = float(i) * (cellH + G);
