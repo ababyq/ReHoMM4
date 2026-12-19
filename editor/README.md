@@ -1,6 +1,6 @@
 # 应用内地图编辑器（ReHoMM4）
 
-主菜单右上角的 🗺 按钮打开它：`EditorActivity`（`platforms/android/.../EditorActivity.java`）
+标题画面左下角的「地图编辑器」丝带按钮（原版卷轴丝带 + 新图标）打开它：`EditorActivity`（`platforms/android/.../EditorActivity.java`）
 用一个全屏 WebView 加载 APK assets 里的 `editor/` 页面，页面用 HTML + Canvas 2D 绘制
 《英雄无敌 IV》的剧本地图（`.h4c`）。同一套文件也能直接在电脑浏览器里打开（此时没有
 `window.H4E` 桥，改用文件选择框读/存本地 `.h4c`）。

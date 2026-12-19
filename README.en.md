@@ -72,13 +72,18 @@ be no Android version at all.
   collage of 72 creatures, with buttons and text enlarged for phone touch screens;
 - **Chinese mod support**: 东方卷轴 (EQmod / Equilibris 3.5) loads directly — its
   `8bpp16.fon` Chinese font, a fixed-address mod arena and 60 mod hooks;
-- **Settings panel** from the gear at the top right of the title menu, in five tabs:
+- **Title menu buttons**: the lower left of the title screen holds two large buttons in the game's
+  own parchment-scroll ribbon style, with the scroll taken from the original title menu —
+  **Map editor** (top, scroll-and-quill icon) and **Settings** (bottom, wooden wheel icon); the
+  icons stand on the ribbon's top edge and the label is written on the parchment. In game the ⚙
+  gear at the top right opens the same settings panel (with ☁ beside it when save sync is on).
+  The settings panel has five tabs:
   **Basics** (game and interface language, scaling, side panels, renderer, skip intro,
   trackpad mode, gamepad, folders), **Saved games** (save sync and the phone's backup),
   **Maps** (the map editor, the random map generator, importing maps), **Cheats** (one-tap
   nwc codes) and **About** (credits, the project's pages, What's new? and the update check);
-- **In-app map editor**: the map button (🗺, left of the gear at the top right of the title
-  menu) opens an HTML Canvas page (`editor/`, shipped in the APK assets, sharing the game's
+- **In-app map editor**: the ribbon button 地图编辑器 at the lower left of the title screen
+  opens an HTML Canvas page (`editor/`, shipped in the APK assets, sharing the game's
   map folders):
   - open the game's own scenarios or ones you saved; the map is drawn in 2:1 isometric
     projection with original art extracted from the game's `.h4r` archives — terrain, road,
@@ -154,8 +159,8 @@ unpacked; the installer puts it in
 | Left click | one-finger tap |
 | Right click | two-finger tap |
 | Pan the map | two-finger drag |
-| Settings | gear at the top right of the title menu |
-| Map editor | map button (🗺, left of the gear) at the top right of the title menu |
+| Settings | ribbon button at the lower left of the title screen (in game: the ⚙ gear at the top right) |
+| Map editor | ribbon button at the lower left of the title screen (scroll-and-quill icon) |
 | Trackpad mode | in the settings: one finger moves the pointer, a tap clicks |
 
 ### 4. Multiplayer
