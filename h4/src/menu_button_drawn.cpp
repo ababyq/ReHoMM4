@@ -97,6 +97,9 @@ std::vector<std::string> g_icons;  // what g_gear shows, left to right: "sync", 
 constexpr int kGearSide = 40, kGearGap = 8;
 int g_icons_x = 0;                 // the row's x in g_gear (a tooltip longer than it widens it)
 std::string g_tip;                 // the tooltip shown under ("" none): the icon's name
+std::vector<h4::app_ui::MenuHit> g_menu_hits;  // kMenu: the banners' buttons in g_gear
+bool g_home = false;               // g_gear are the main menu's banners (else the plates)
+std::string g_gear_lang;           // the language g_gear's words are in
 float g_point_x = -1, g_point_y = -1;  // the pointer (window x, y), for the tooltips
 uint64_t g_point_ms = 0;               // when it last moved
 h4::app_ui::Panel g_panel;    // the settings, or what they opened
@@ -1593,7 +1596,7 @@ void SetLanguageChoice(const std::string& lang, const std::string& saved_path) {
 }
 
 void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool notice,
-                        bool anchor_left) {
+                        bool anchor_left, OverlayMode mode) {
   // The window's size, before g_mu: SDL's video calls go to the main thread in the browser, which
   // may be waiting in OnInput for g_mu.
   int ww = 0, wh = 0;
@@ -1630,20 +1633,24 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
     }
     recomp::SetPadEventHook(PadEvent);
   }
-  {  // the buttons: ☁️ while the sync is on, ⚙ (the Ko-fi page is in the settings)
+  {  // the buttons: kMenu: the map editor and the settings as the game's own menu banners in the
+     // title's lower left corner (the original scroll ribbons, the map and wheel icons over them);
+     // else the plates in the frame's top right corner: ☁️ while the sync is on, ⚙ (the Ko-fi page
+     // and the map editor are in the settings)
+    const bool home = mode == OverlayMode::kMenu;
     std::vector<std::string> icons;
 #if defined(H4_NATIVE_SYNC)
-    if (h4::native::SyncOn()) icons.push_back("sync");
+    if (!home && h4::native::SyncOn()) icons.push_back("sync");
 #endif
 #if defined(H4_EDITOR)
-    icons.push_back("editor");
+    if (home) icons.push_back("editor");
 #endif
     icons.push_back("settings");
     // The tooltip: the icon the pointer has rested on for 0.4 s (not right after a click).
     std::string tip;
     int under = -1;
     float tx = -1, ty = -1;
-    if (g_shown_pic == &g_gear && g_point_ms && SDL_GetTicks() - g_point_ms >= 400 &&
+    if (!home && !g_home && g_shown_pic == &g_gear && g_point_ms && SDL_GetTicks() - g_point_ms >= 400 &&
         ToPicture(g_point_x, g_point_y, g_gear.w, g_gear.h, &tx, &ty) && ty >= 0 && ty < kGearSide) {
       const int rx = int(tx) - g_icons_x;
       const int i = rx >= 0 ? rx / (kGearSide + kGearGap) : -1;
@@ -1652,20 +1659,37 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
         tip = g_icons[size_t(i)];
       }
     }
-    if (icons != g_icons || g_gear.argb.empty() || tip != g_tip) {
+    const std::string lang = UiLang();
+    if (icons != g_icons || g_gear.argb.empty() || tip != g_tip || home != g_home || lang != g_gear_lang) {
       g_icons = icons;
       g_tip = tip;
-      std::vector<std::string> glyphs;
-      for (const std::string& i : icons)
-    glyphs.push_back(i == "sync" ? "☁" : i == "kofi" ? "☕" : i == "editor" ? "🗺" : i == "cheats" ? "★" : "⚙");
-      const std::string lang = UiLang();
-      const std::string text = tip.empty()       ? ""
-                               : tip == "sync"   ? h4::TrIn(lang, "Save sync")
-                               : tip == "kofi"   ? h4::TrIn(lang, "Support the author on Ko-fi")
-                               : tip == "editor" ? h4::TrIn(lang, "Map editor")
-                               : tip == "cheats" ? h4::TrIn(lang, "Cheats")
-                                                 : std::string(h4::TrIn(lang, "Settings")) + " ReHoMM4";
-      g_gear = app_ui::IconRow(glyphs, kGearSide, kGearGap, text, under, lang, &g_icons_x);
+      g_home = home;
+      g_gear_lang = lang;
+      if (home) {
+        // The main menu's own buttons in the game's title menu's style: the map editor and the
+        // settings on the original scroll ribbons, their icons resting on the ribbon's top edge.
+        std::vector<app_ui::MenuItem> items;
+        for (const std::string& id : icons) {
+          const std::string label = id == "sync"     ? h4::TrIn(lang, "Save sync")
+                                    : id == "editor" ? h4::TrIn(lang, "Map editor")
+                                                     : h4::TrIn(lang, "Settings");
+          const std::string glyph = id == "sync" ? "☁" : id == "editor" ? "🗺" : "⚙";
+          items.push_back({id, label, glyph});
+        }
+        g_gear = app_ui::MenuBanners(items, 300, 12, lang, &g_menu_hits);
+      } else {
+        g_menu_hits.clear();
+        std::vector<std::string> glyphs;
+        for (const std::string& i : icons)
+          glyphs.push_back(i == "sync" ? "☁" : i == "kofi" ? "☕" : i == "editor" ? "🗺" : i == "cheats" ? "★" : "⚙");
+        const std::string text = tip.empty()       ? ""
+                                 : tip == "sync"   ? h4::TrIn(lang, "Save sync")
+                                 : tip == "kofi"   ? h4::TrIn(lang, "Support the author on Ko-fi")
+                                 : tip == "editor" ? h4::TrIn(lang, "Map editor")
+                                 : tip == "cheats" ? h4::TrIn(lang, "Cheats")
+                                                   : std::string(h4::TrIn(lang, "Settings")) + " ReHoMM4";
+        g_gear = app_ui::IconRow(glyphs, kGearSide, kGearGap, text, under, lang, &g_icons_x);
+      }
       if (g_shown_pic == &g_gear) g_shown_pic = nullptr;  // (given to the frame again)
     }
   }
@@ -1763,11 +1787,22 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
     const bool in = ToPicture(g_click_x, g_click_y, pic_now->w, pic_now->h, &px, &py) && px >= 0 && py >= 0 &&
                     px < pic_now->w && py < pic_now->h;
     if (!g_open) {
-      const int rx = int(px) - g_icons_x;
-      const size_t i = in && rx >= 0 && py < kGearSide && rx % (kGearSide + kGearGap) < kGearSide
-                           ? size_t(rx / (kGearSide + kGearGap))
-                           : g_icons.size();
-      const std::string icon = i < g_icons.size() ? g_icons[i] : "";
+      std::string icon;
+      if (in) {
+        if (!g_menu_hits.empty()) {  // the main menu's banners
+          for (const app_ui::MenuHit& h : g_menu_hits)
+            if (px >= h.x0 && px < h.x1 && py >= h.y0 && py < h.y1) {
+              icon = h.id;
+              break;
+            }
+        } else {
+          const int rx = int(px) - g_icons_x;
+          const size_t i = rx >= 0 && py < kGearSide && rx % (kGearSide + kGearGap) < kGearSide
+                               ? size_t(rx / (kGearSide + kGearGap))
+                               : g_icons.size();
+          if (i < g_icons.size()) icon = g_icons[i];
+        }
+      }
       if (icon == "kofi") h4::native::OpenUrl("https://ko-fi.com/hazzard");  // in the browser
 #if defined(H4_NATIVE_SYNC)
       else if (icon == "sync") ShowSyncPanel(false);
@@ -1805,7 +1840,15 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
   int fx = 0, fy = y;
   if (pic) {
     const recomp::gfx::Presentation p = recomp::gfx::LastPresentation();
-    if (pic == &g_gear) {  // its top-right corner at (x, y), kept inside the frame
+    if (pic == &g_gear && mode == OverlayMode::kMenu) {
+      // The main menu's banners: their bottom-left corner at (x, y), kept inside the frame.
+      fx = std::max(4, x);
+      fy = y - pic->h;
+      if (p.src_w > 0 && p.src_h > 0) {
+        fx = std::min(fx, std::max(0, p.src_w - pic->w));
+        fy = std::max(0, fy);
+      }
+    } else if (pic == &g_gear) {  // its top-right corner at (x, y), kept inside the frame
       fx = anchor_left ? x
                       : std::max(4, std::min(x - pic->w, (p.src_w > 0 ? p.src_w : x + pic->w) - pic->w - 4));
     } else if (p.src_w > 0 && p.src_h > 0) {  // a panel: in the middle

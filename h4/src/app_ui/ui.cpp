@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include <SDL3/SDL.h>
+#include <zlib.h>
 #if defined(__ANDROID__)
 #include <jni.h>
 #endif
@@ -15,6 +16,7 @@
 #include "../random_map_ui.h"
 #include "../ui_text.h"
 #include "runtime/gfx/device.h"
+#include "menu_art.inc"  // kMenuArt: the main menu banners' art (cmake/menu_art.cmake)
 
 namespace h4::app_ui {
 namespace art = random_map::art;
@@ -628,6 +630,162 @@ Picture IconRow(const std::vector<std::string>& glyphs, int side, int gap, const
     const int x0 = ox + i * (side + gap);
     for (int y = 0; y < side; ++y)
       for (int x = 0; x < side; ++x) p.argb[size_t(y) * size_t(p.w) + size_t(x0 + x)] = one[size_t(y) * size_t(side) + size_t(x)];
+  }
+  return p;
+}
+
+namespace {
+
+// Straight-alpha source-over of `rgb` at `a` on one pixel.
+void OverPx(uint32_t& d, uint32_t rgb, float a) {
+  if (a <= 0.0f) return;
+  if (a > 1.0f) a = 1.0f;
+  const float da = float(d >> 24) / 255.0f;
+  const float oa = a + da * (1.0f - a);
+  if (oa <= 0.0f) {
+    d = 0;
+    return;
+  }
+  const float kd = da * (1.0f - a) / oa, ks = a / oa;
+  const auto ch = [&](int sh) {
+    return uint32_t(std::min(255.0f, float((rgb >> sh) & 0xFFu) * ks + float((d >> sh) & 0xFFu) * kd + 0.5f));
+  };
+  const uint32_t r = ch(16), g = ch(8), b = ch(0);
+  d = (uint32_t(std::min(255.0f, oa * 255.0f + 0.5f)) << 24) | (r << 16) | (g << 8) | b;
+}
+
+// The main menu's banners' art: "H4MA", a byte of image count, then per image: u16 width,
+// u16 height, u32 size and the pixels' zlib (RGBA, row major). Made by editor/tools/make_menu_art.py:
+// the original title menu's scroll ribbon (its emblem cleaned off) and the two icons over it.
+struct ArtImage {
+  int w = 0, h = 0;
+  std::vector<float> px;  // premultiplied RGBA, four floats a pixel
+};
+
+struct MenuArt {
+  ArtImage ribbon, map, wheel;
+};
+
+const MenuArt& BannerArt() {
+  static const MenuArt art = [] {
+    MenuArt a;
+    const unsigned char* p = kMenuArt;
+    const unsigned char* e = kMenuArt + sizeof(kMenuArt);
+    if (e - p < 5 || p[0] != 'H' || p[1] != '4' || p[2] != 'M' || p[3] != 'A') return a;
+    p += 4;
+    const int n = int(*p++);
+    ArtImage* const imgs[3] = {&a.ribbon, &a.map, &a.wheel};
+    for (int i = 0; i < n && i < 3; ++i) {
+      if (e - p < 8) return a;
+      const int w = p[0] | (p[1] << 8), h = p[2] | (p[3] << 8);
+      const unsigned long sz =
+          (unsigned long)p[4] | ((unsigned long)p[5] << 8) | ((unsigned long)p[6] << 16) | ((unsigned long)p[7] << 24);
+      p += 8;
+      if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || size_t(e - p) < size_t(sz)) return a;
+      std::vector<unsigned char> raw(size_t(w) * size_t(h) * 4);
+      uLongf got = uLongf(raw.size());
+      if (uncompress(raw.data(), &got, p, uLong(sz)) != Z_OK || got != raw.size()) return a;
+      p += sz;
+      imgs[i]->w = w;
+      imgs[i]->h = h;
+      imgs[i]->px.resize(raw.size());
+      for (size_t j = 0; j < size_t(w) * size_t(h); ++j) {
+        const float al = float(raw[j * 4 + 3]) / 255.0f;
+        imgs[i]->px[j * 4 + 0] = float(raw[j * 4 + 0]) * al;
+        imgs[i]->px[j * 4 + 1] = float(raw[j * 4 + 1]) * al;
+        imgs[i]->px[j * 4 + 2] = float(raw[j * 4 + 2]) * al;
+        imgs[i]->px[j * 4 + 3] = al;
+      }
+    }
+    return a;
+  }();
+  return art;
+}
+
+// ArtImage scaled to a dw x dh rectangle at (dx, dy) of the picture, bilinear filtered in
+// premultiplied alpha (four sub-samples a pixel, so a shrinking emblem stays smooth) and laid
+// over what is there.
+void DrawArt(Picture& p, const ArtImage& im, int dx, int dy, int dw, int dh) {
+  if (im.w <= 0 || im.h <= 0 || dw <= 0 || dh <= 0) return;
+  const float sxk = float(im.w) / float(dw), syk = float(im.h) / float(dh);
+  for (int y = 0; y < dh; ++y) {
+    const int Y = dy + y;
+    if (Y < 0 || Y >= p.h) continue;
+    for (int x = 0; x < dw; ++x) {
+      const int X = dx + x;
+      if (X < 0 || X >= p.w) continue;
+      float c[4] = {0, 0, 0, 0};
+      for (int sj = 0; sj < 2; ++sj)
+        for (int si = 0; si < 2; ++si) {
+          const float sx = (float(x) + (si ? 0.75f : 0.25f)) * sxk - 0.5f;
+          const float sy = (float(y) + (sj ? 0.75f : 0.25f)) * syk - 0.5f;
+          const int x0 = int(std::floor(sx)), y0 = int(std::floor(sy));
+          const float fx = sx - float(x0), fy = sy - float(y0);
+          for (int j = 0; j < 2; ++j) {
+            const int yi = std::clamp(y0 + j, 0, im.h - 1);
+            for (int i = 0; i < 2; ++i) {
+              const int xi = std::clamp(x0 + i, 0, im.w - 1);
+              const float wt = (i ? fx : 1.0f - fx) * (j ? fy : 1.0f - fy) * 0.25f;
+              const float* s = &im.px[(size_t(yi) * size_t(im.w) + size_t(xi)) * 4];
+              for (int q = 0; q < 4; ++q) c[q] += s[q] * wt;
+            }
+          }
+        }
+      const float a = std::min(1.0f, c[3]);
+      if (a <= 0.002f) continue;
+      const auto ch = [&](int q) { return uint32_t(std::min(255.0f, c[q] / a + 0.5f)); };
+      OverPx(p.argb[size_t(Y) * size_t(p.w) + size_t(X)], (ch(0) << 16) | (ch(1) << 8) | ch(2), a);
+    }
+  }
+}
+
+}  // namespace
+
+Picture MenuBanners(const std::vector<MenuItem>& items, int width, int gap, const std::string& lang,
+                    std::vector<MenuHit>* hits) {
+  Picture p;
+  const int n = int(items.size());
+  if (n <= 0) return p;
+  const MenuArt& art = BannerArt();
+  if (art.ribbon.w <= 0 || art.map.w <= 0 || art.wheel.w <= 0) return p;
+  const float k = float(std::max(1, UiPixels(100))) / 100.0f;  // design -> frame pixels
+  const float BW = float(std::max(120, width)) * k;            // a banner
+  const float G = float(std::max(0, gap)) * k;
+  const float MG = 6.0f * k;    // room at the sides for the scroll's shadow
+  const float ED = 84.0f * k;   // an emblem's height
+  const int wi = int(std::ceil(BW + 2.0f * MG));
+  const float RW = float(wi);  // the ribbon fills the picture's width
+  const float RH = std::max(1.0f, std::round(float(art.ribbon.h) * RW / float(art.ribbon.w)));
+  const float CROWN = 26.0f * RH / float(art.ribbon.h);  // its top edge (of the ribbon image's top)
+  const float FOOT = 17.0f * RH / float(art.ribbon.h);   // where an emblem's foot stands, above the edge
+  const float cellH = ED + RH - FOOT;
+  const int hi = int(std::ceil(float(n) * cellH + float(n - 1) * G + 4.0f * k));
+  p.w = wi;
+  p.h = hi;
+  p.argb.assign(size_t(wi) * size_t(hi), 0);
+  const Writer label_w(UiPixels(28), lang, true);
+  if (hits) hits->clear();
+  for (int i = 0; i < n; ++i) {
+    const float top = float(i) * (cellH + G);
+    const int ry0 = int(std::lround(top + ED - FOOT));
+    DrawArt(p, art.ribbon, 0, ry0, wi, int(RH));
+    const ArtImage* ic = items[size_t(i)].id == "editor"     ? &art.map
+                         : items[size_t(i)].id == "settings" ? &art.wheel
+                                                             : nullptr;
+    if (ic) {
+      const int ih = int(std::lround(ED));
+      const int iw = std::max(1, int(std::lround(float(ih) * float(ic->w) / float(ic->h))));
+      DrawArt(p, *ic, int(std::lround(MG + (BW - float(iw)) * 0.5f)), int(std::lround(top)), iw, ih);
+    }
+    const std::string& lb = items[size_t(i)].label;
+    if (!lb.empty()) {
+      const int lw = label_w.Width(lb), lh = label_w.Height();
+      const int lx = int(std::lround(MG + (BW - float(lw)) * 0.5f));
+      const int ly = int(std::lround(float(ry0) + RH * 0.59f - float(lh) * 0.5f));
+      label_w.Draw(p.argb, wi, hi, lx + 1, ly + 1, lb, 0x66FFF2C8);
+      label_w.Draw(p.argb, wi, hi, lx, ly, lb, 0xFF2A1606);
+    }
+    if (hits) hits->push_back({items[size_t(i)].id, int(MG), int(top), int(MG + BW) + 1, int(top + cellH) + 1});
   }
   return p;
 }

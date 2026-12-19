@@ -234,6 +234,10 @@ if(TARGET h4_lifted)
   # The app's words in the game's languages (src/ui_text.h): h4/ui_text/*.json built in.
   include(cmake/ui_text.cmake)
   h4_ui_text(h4)
+  # The main menu's banners' art (src/app_ui/ui.cpp): the title menu's scroll ribbon and the
+  # map editor's and settings' emblems built in.
+  include(cmake/menu_art.cmake)
+  h4_menu_art(h4)
   if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP)
     # The settings' own fonts (src/app_ui/text.h): h4/fonts/*.ttf built in, drawn with stb_truetype.
     include(cmake/ui_fonts.cmake)

@@ -179,4 +179,22 @@ class Panel {
 Picture IconRow(const std::vector<std::string>& glyphs, int side = 40, int gap = 8, const std::string& tip = "",
                 int under = -1, const std::string& lang = "", int* row_x = nullptr);
 
+// One of the main menu's own buttons (MenuBanners): `id` ("editor" or "settings" — the map and
+// wheel icons go over them) and the label on its banner (`glyph` is no longer drawn).
+struct MenuItem {
+  std::string id, label, glyph;
+};
+// Where a MenuBanners button is in its picture: its banner and the icon over it.
+struct MenuHit {
+  std::string id;
+  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+// The main menu's buttons in the game's own title menu's style, top to bottom: the original scroll
+// ribbon (h4/art/menu_art.h4ma, its emblem cleaned off) with the label in dark ink on it, and an
+// icon resting on the ribbon's top edge: the map and quill for "editor", the wheel for "settings".
+// `width`: the banner's (design pixels); `gap`: between the buttons. `hits`: every button's touch
+// area. Empty when the art is missing.
+Picture MenuBanners(const std::vector<MenuItem>& items, int width = 300, int gap = 12,
+                    const std::string& lang = "", std::vector<MenuHit>* hits = nullptr);
+
 }  // namespace h4::app_ui

@@ -1650,7 +1650,10 @@ void UpdateMenuOverlays(::recomp::Ctx& c) {
   // in the notice overlay then, so that they are above it (and the game) rather than overwriting
   // the generator's picture in the badge (which is why the panel did not come up: the gear's drawn
   // badge replaced it, and the generator sends its picture only once).
-  if (menu) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left, generator);
+  // The main menu alone: the map editor and the settings as its own buttons, bottom left.
+  if (menu)
+    h4::ShowLanguageButton(true, menu_left + 10, lay.b - 16, menu_left, generator, false,
+                           h4::OverlayMode::kMenu);
   else if (dialog) h4::ShowLanguageButton(true, menu_x, menu_y, menu_left, generator);
   else  // during play: the play's bottom left corner, out of the map's way
     h4::ShowLanguageButton(true, lay.l + 14, lay.b - 14 - 40, -1, generator, true);

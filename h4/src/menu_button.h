@@ -27,14 +27,22 @@ void SetGameFolder(const std::string& path);
 // What the settings offer: the current language ("en", "uk") and the file the choice is saved
 // to (main.cpp, at start). Without it no languages in them (Linux, the Switch: no button).
 void SetLanguageChoice(const std::string& lang, const std::string& saved_path);
-// Shows or hides it, its top-right corner at (x, y) in the game's frame (pixels; ☕ and ☁️ left
-// of it); called on every main loop pass. (`left`: the menu's top-left corner's frame x, unused.)
+// How the overlay is shown (ShowLanguageButton's `mode`):
+//  kPlate: a row of small plates: the settings (and the save sync while it is on), left to
+//          right. In a dialog and while playing; the map editor is in the settings' Map tab.
+//          (x, y): the row's top right corner, or, with `anchor_left`, its top left corner.
+//  kMenu:  the main menu alone: its own buttons, bottom-left, in the game's menu style: the map
+//          editor (above) and the settings (below) — and the save sync while it is on — as
+//          parchment banners with a medallion over each. (x, y): the picture's bottom left corner.
+enum class OverlayMode { kPlate, kMenu };
+// Shows or hides it; called on every main loop pass. (`left`: the menu's top-left corner's frame
+// x, unused.)
 // `notice`: drawn in the frame's notice overlay rather than the badge: the random map generator
 // uses the badge over the scenario list, so the two are up at once (resolution.cpp's
 // UpdateMenuOverlays).
-// `anchor_left`: (x, y) is the gear's bottom left corner, not its top right.
+// `anchor_left`: kPlate: (x, y) is the row's top left corner, not its top right.
 void ShowLanguageButton(bool shown, int x, int y, int left = -1, bool notice = false,
-                        bool anchor_left = false);
+                        bool anchor_left = false, OverlayMode mode = OverlayMode::kPlate);
 // The Mac, Linux and Android apps: the app started again as it was (a new language applied at its
 // start).
 void RestartApp();
@@ -60,7 +68,9 @@ void StartSaveSync(const std::string& data_dir);
 #else
 // Elsewhere (the plain desktop builds) no button.
 inline void SetLanguageChoice(const std::string&, const std::string&) {}
-inline void ShowLanguageButton(bool, int, int, int = -1, bool = false, bool = false) {}
+enum class OverlayMode { kPlate, kMenu };
+inline void ShowLanguageButton(bool, int, int, int = -1, bool = false, bool = false,
+                               OverlayMode = OverlayMode::kPlate) {}
 #endif
 
 }  // namespace h4

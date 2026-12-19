@@ -2,6 +2,22 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.6.16
+
+The title screen's lower left corner now holds the map editor and the settings as the game's own menu buttons: the original title menu's parchment scroll ribbons, with the icons resting on their top edge (the scroll and quill for the map editor, the wheel for the settings). In the game (the frame's top right corner) only the settings remain.
+
+**New / 新增**
+
+- 游戏首页左下角新增两个原版风格的大按钮：**地图编辑器**（上）与**设置**（下）。卷轴丝带取自原版标题菜单（`layers.menu.main.1280.h4d` 的 `Options_Released`，去掉火盆后修补干净），丝带上沿上方立着两个新图标（卷轴羽毛笔地图 = 地图编辑器，木轮 = 设置）；文字写在羊皮纸上，字体与丝带的大小比例照原版右侧按钮。
+- 按钮组贴在首页左下角；游戏进行中的顶栏不再有地图编辑器图标，只保留 ⚙ 设置（开启存档同步时另有 ☁）。
+
+**Changes / 改动**
+
+- `editor/tools/make_menu_art.py`（新）：从 `layers.menu.main.1280.h4d` 解出 `Options_Released`（298×171），逐列求卷轴上沿、清除火盆残影并对 x 96..146 的顶部辉光做插值修补，裁成 298×75 的干净丝带；两个图标裁掉透明边、缩到 256 高；一起打成 `h4/art/menu_art.h4ma`（`H4MA` + RGBA zlib，276,068 B），并生成预览 `.cache/menu_art/preview.jpg`。
+- `h4/cmake/menu_art.cmake`（新）+ `h4/CMakeLists.txt`：`h4_menu_art(h4)` 把 `menu_art.h4ma` 生成为 `menu_art.inc`，编进 `src/app_ui/ui.cpp`。
+- `h4/src/app_ui/ui.cpp`：`MenuBanners` 改为绘制内置的原版丝带与图标（`DrawArt`：预乘 alpha 的双线性采样，每像素 4 次子采样）；文字 `Writer(UiPixels(28), lang, true)`，图章高 84 设计像素，脚踩在丝带上沿上方一点。
+- `h4/src/menu_button_drawn.cpp`、`h4/src/menu_button.h`、`h4/src/resolution.cpp`：`ShowLanguageButton` 新增 `OverlayMode::kMenu`（首页的丝带按钮，左下角：地图编辑器在上、设置在下）与 `kPlate`（游戏内顶栏的圆牌图标：只保留 ⚙ 设置，开启同步时另有 ☁）。
+
 ## 0.6.15
 
 The settings are five tabs now, left to right: the basics, the saved games, the maps (map management: the map editor is its first page, with the random map generator and importing maps), the cheats (moved forward, just before the about) and the about, which now also holds the updates (What's new? and the update check, under the credits and the project's pages).
