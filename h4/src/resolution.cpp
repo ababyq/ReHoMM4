@@ -184,6 +184,20 @@ Screen& MutableScreen() {
       WarnF("h4: layout %dx%d (the screen's usable height %d pixels)\n", kLayoutW, kLayoutH, pixels);
     }
     const char* e = Env("RESOLUTION");
+#if defined(H4_DESKTOP_APP) && !defined(H4_OHOS_APP)
+    if (!e) {
+      // The desktop apps keep the game's own modes (800x600, 1024x768, 1280x1024): the screen is
+      // the resolution itself, the interface laid out in it whole. No "wide" screen here (the
+      // phone apps' screen fitted to the display); the game's Options dialog changes the
+      // resolution (below, SwitchLayout) and the frame is the resolution, a window of that size
+      // or full screen.
+      r.w = kLayoutW;
+      r.h = kLayoutH;
+      r.layouts = true;
+      WarnF("h4: screen %dx%d (the game's own resolution; layout %dx%d)\n", r.w, r.h, kLayoutW, kLayoutH);
+      return r;
+    }
+#endif
     if (!e) return r;
     if (!std::strcmp(e, "wide")) {
       WideSize(&r);
@@ -216,8 +230,24 @@ bool LayoutAllowed(int width) {
 // "wide" only: the layout switched to `width`'s (800, 1024 or 1280, the Options dialog's choice).
 bool SwitchLayout(int width) {
   const char* e = Env("RESOLUTION");
-  if (!e || std::strcmp(e, "wide") || !LayoutAllowed(width) || width == kLayoutW)
-    return false;
+  if (!LayoutAllowed(width) || width == kLayoutW) return false;
+#if defined(H4_DESKTOP_APP) && !defined(H4_OHOS_APP)
+  if (!e) {
+    // The desktop's own resolutions: the layout and the screen are the resolution chosen.
+    kLayoutW = width;
+    kLayoutH = width == 800 ? 600 : width == 1024 ? 768 : 1024;
+    Screen& s = MutableScreen();
+    s.w = kLayoutW;
+    s.h = kLayoutH;
+    s.wide = false;
+    WarnF("h4: layout %dx%d, screen %dx%d\n", kLayoutW, kLayoutH, s.w, s.h);
+#if defined(H4_LAYOUT_CHOICE)
+    h4::SaveLayout(width);
+#endif
+    return true;
+  }
+#endif
+  if (!e || std::strcmp(e, "wide") || width == kLayoutW) return false;
   kLayoutW = width;
   kLayoutH = width == 800 ? 600 : width == 1024 ? 768 : 1024;
   Screen& s = MutableScreen();
@@ -2619,7 +2649,14 @@ void f_008D3750(::recomp::Ctx& c) {
     SetAppFullscreen(full);
     full_now = full;
   }
-  if (s.w) Wr32(args + 12, full_now ? 1 : 0);
+  // The game always asks for its mode, as in full screen: the runtime's DirectDraw has one
+  // virtual display (1024x768 until a display mode is set) and the game's windowed path, which
+  // never sets a mode and takes DirectDraw's primary for the window's client area, would keep
+  // the surfaces at 1024x768 whatever the screen is (the frame presented letterboxed in the
+  // window, the game's own menu drawing laid out for the screen). In a window the host stays a
+  // window anyway (window_mode.h: h4::Fullscreen() is the host's choice), the window given the
+  // screen's size; full screen, the mode is the host's fullscreen mode.
+  if (s.w) Wr32(args + 12, 1);
 #else
   // No app shell: the game's own full screen choice is the host window's too
   // (the Options dialog's box asks set_mode to leave full screen; the game's
@@ -2652,6 +2689,11 @@ void f_008D3750(::recomp::Ctx& c) {
     Wr32(args + 4, uint32_t(s.h));
   }
   f_008D3750_lifted(c);
+#if defined(H4_DESKTOP_APP)
+  // The game's "in full screen now" flag (0xAD2551: the Options dialog's 全屏 box shows it, the
+  // window procedure acts on it): the host window's state, not the display mode forced above.
+  if (s.w) GPtr(0x00AD2551)[0] = AppFullscreen() ? 1 : 0;
+#endif
   // Applying the options sets the mode again: the new surfaces are blank,
   // and the game repaints only what changes next (the main menu stayed
   // black but under the cursor).
@@ -2683,7 +2725,21 @@ void f_008D2E20(::recomp::Ctx& c) {
 void f_008D22D0(::recomp::Ctx& c) {
   f_008D22D0_lifted(c);
   const uint32_t top = Rd32(kTopWindow);
-  if (!Wide() || !top) return;
+  if (!top) return;
+  if (!Wide()) {
+#if defined(H4_DESKTOP_APP) && !defined(H4_OHOS_APP)
+    // The desktop has no wide layout: the top window is the client area.
+    // (A mode change delivered as WM_SIZE may arrive while the top window
+    // still has the old client size, and the game's own handler keeps it.)
+    const uint32_t eax = c.eax;
+    const gaddr rect = ScratchRect();
+    CallGuest(c, 0x8D2E20, {rect});
+    c.ecx = top;
+    CallGuest(c, kSetRect, {rect, 1});
+    c.eax = eax;
+#endif
+    return;
+  }
   // The top window goes where it was: across the screen, as the main loop
   // keeps it (moved with its children, which undoes the move to the client
   // area above).

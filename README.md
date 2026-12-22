@@ -18,7 +18,7 @@
 **不是模拟器**，没有 JIT 和解释器，和手机原生程序一样启动和运行。
 
 目前支持 arm64 安卓手机/平板（Android 10 及以上），单 APK 安装，无需 root；同时提供
-**Linux x86-64 桌面版**（`.tar.gz`，见下文「Linux 桌面版」）。
+**Linux 桌面版**（x86-64 与 arm64，`.tar.gz` 及单文件 `.AppImage`，见下文「Linux 桌面版」）。
 
 ## 截图
 
@@ -64,9 +64,8 @@
 
 - **全中文界面**：游戏内设置面板、首次安装引导全部汉化；内置 Noto Sans SC 字体子集，
   中文用系统级字体绘制，不再依赖游戏原有 8 位字库；
-- **首次安装引导**：首次启动自动进入安装界面，支持从 GOG 下载、GOG 安装包、
-  已有游戏文件夹，或**直接导入数据压缩包（.zip）**；界面以 72 种生物的图鉴拼贴作背景，
-  按钮和文字按手机触屏放大；
+- **首次安装引导**：首次启动自动进入安装界面，**导入模组版数据压缩包（.zip）**即可；
+  界面以 72 种生物的图鉴拼贴作背景，按钮和文字按手机触屏放大；
 - **中文模组支持**：东方卷轴（EQmod / Equilibris 3.5）可直接加载——
   中文字体 `8bpp16.fon`、固定地址内存区、60 处模组 hook；
 - **标题菜单按钮**：标题画面左下角是原版羊皮纸卷轴丝带样式的两个大按钮——**地图编辑器**（上，卷轴与羽毛笔图标，取自原版标题菜单的卷轴）与**设置**（下，木轮图标），图标立
@@ -120,20 +119,16 @@
 
 ### 2. 准备游戏数据（约 1 GB，只需要装一次）
 
-数据包（`reHoMM4-data-eqmod-utf8.zip`，约 1.04 GB，解压后 1 GB）：
+本仓库只支持模组版（h4mod.exe）。数据包（`reHoMM4-data-eqmod-utf8.zip`，约 1.04 GB，解压后 1 GB）：
 
 - **百度网盘**：[reHoMM4-data-eqmod-utf8.zip](https://pan.baidu.com/s/1ElN3RCxK6yii7NCSOnMHBw?pwd=6666)
-  提取码 `6666`（约 1.04 GB，下载后按下面的“导入 zip 压缩包”安装）；
-- 或自行用 GOG 版数据 + 东方卷轴模组制作 zip（详见下文）。
+  提取码 `6666`（约 1.04 GB，下载后按下面的“导入 zip 压缩包”安装）。
 
-拿到 zip 后任选一种方式安装：
+拿到 zip 后：把数据包 `.zip` 放到手机任意目录（例如 `Download`），首次启动 →
+“**导入数据压缩包（.zip）**”→ 选择该 zip，等待解包完成。也可以把现成的模组文件夹
+（带 `h4mod.exe` 的 `game` 文件夹）用 adb push 到应用私有目录。
 
-1. **导入 zip 压缩包（推荐）**：把数据包 `.zip` 放到手机任意目录（例如 `Download`），
-   首次启动 →“**导入数据压缩包（.zip）**”→ 选择该 zip，等待解包完成；
-2. **已有游戏文件夹**：数据已在手机存储上 → “**使用已安装的游戏（选文件夹）**”；
-3. **从 GOG 安装**：“登录 GOG.com 并下载”或“从 GOG 安装包安装”。
-
-数据包内容为完整的《英雄无敌 IV：完全版》+ 东方卷轴 EQmod 数据，解压后约 1 GB。
+数据包内容为东方卷轴 EQmod（基于《英雄无敌 IV：完全版》）的模组版数据，解压后约 1 GB。
 安装器会把数据放到应用私有目录 `Android/data/games.hazzard.heroes4/files/game`。
 
 ### 3. 操作
@@ -151,26 +146,34 @@
 
 主菜单 → 多人游戏 → **Direct TCP/IP**，输入对方 IP 即可（需同一局域网或公网可达）。
 
-## Linux 桌面版（x86-64）
+## Linux 桌面版（x86-64 / arm64）
 
-与手机版同一套代码（0.7.0 起，含 0.6.17 的全部改动：首页原版丝带按钮 + 新图标、中文界面与
-设置五页等），发布为 `HeroesIV-linux-x86_64.tar.gz`。标题画面左下角是「设置」原版丝带按钮
-（木轮图标；地图编辑器是安卓 WebView 应用，桌面版暂不含）。
+与手机版同一套代码（0.7.0 起含首页原版丝带按钮 + 新图标、中文界面与设置五页等），发布为
+`HeroesIV-linux-x86_64.tar.gz`、`HeroesIV-linux-arm64.tar.gz`，以及同样内容的单文件
+`HeroesIV-linux-x86_64.AppImage`、`HeroesIV-linux-arm64.AppImage`。标题画面左下角是「设置」
+原版丝带按钮（木轮图标；地图编辑器是安卓 WebView 应用，桌面版暂不含）。
 
-1. 下载并解压 `HeroesIV-linux-x86_64.tar.gz`，进入 `ReHoMM4/` 目录；
-2. 运行 `./ReHoMM4`。首次运行由内置安装器把 GOG 离线安装包（放在 `~/Downloads`）
-   解压到 `~/.local/share/ReHoMM4/game`；也可以直接把现成的游戏目录放到
-   `~/.local/share/ReHoMM4/game`（里面要有 `heroes4.exe` 或 `h4mod.exe`）；
+1. 下载并解压 `.tar.gz`（或直接运行 `.AppImage`：先 `chmod +x`；需要 FUSE，没有时用
+   `--appimage-extract-and-run`），进入 `ReHoMM4/` 目录运行 `./ReHoMM4`；
+2. 首次运行由内置安装器导入模组版数据压缩包（`.zip`）到 `~/.local/share/ReHoMM4/game`；
+   也可以直接把现成的模组文件夹放到 `~/.local/share/ReHoMM4/game`（里面要有 `h4mod.exe`）；
 3. 存档与设置保存在 `~/.local/share/ReHoMM4/player`。Steam Deck 用法见包内
    `README.txt`（`./install-desktop-entry.sh` 可把它加入桌面菜单）。
 
-要求：x86-64 Linux，glibc ≥ 2.36（Debian 12 / Ubuntu 23.10+ / SteamOS 3），X11 或
-XWayland（Wayland 桌面）以及 Vulkan 驱动；没有 Vulkan 时可用
+显示设置用游戏自己的：游戏里「选项 → 显示」页可选「屏幕分辨率」800×600 / 1024×768 /
+1280×1024 与「全屏」。窗口模式时窗口就是所选分辨率的大小；全屏时把 4:3 画面按比例放大到
+屏幕并留黑边。点确定立即生效，选择保存在 `player/layout` 与 `player/windowed`，下次启动
+自动恢复（首次运行默认全屏）。桌面版不再使用手机版的「宽屏」拉伸。
+
+要求：x86-64 或 aarch64 Linux，glibc ≥ 2.36（Debian 12 / Ubuntu 23.10+ / SteamOS 3），
+X11 或 XWayland（Wayland 桌面）以及 Vulkan 驱动；没有 Vulkan 时可用
 `SDL_RENDER_DRIVER=software ./ReHoMM4` 走 SDL 的软件渲染。
 
-已在 WSLg（Windows 11 的 WSL2 图形桌面 + Debian 12 rootfs，2560×1600 全屏，软件渲染）
-上实跑：3DO 开场动画正常播放；跳过开场后进入标题画面，中文界面、左下角「设置」原版丝带
-按钮与木轮图标都正常显示（地图编辑器为安卓专属，桌面版暂无）。
+已在 WSLg（Windows 11 的 WSL2 图形桌面 + Debian 12 rootfs，2560×1600 屏幕，软件渲染）
+上实跑 x86-64 版：3DO 开场动画、标题画面、中文界面、丝带按钮与图标正常；窗口/全屏切换、
+窗口模式下 800×600 ↔ 1280×1024 与 1024×768 → 1280×1024 的切换、全屏下 800×600 →
+1024×768 的切换，以及退出后重启恢复上次的分辨率与全屏状态均验证通过。arm64 包已构建并
+核对包内为 aarch64 程序（本机没有 ARM 设备，未实机运行）。
 
 ## 鸿蒙（HarmonyOS）进展
 
@@ -185,8 +188,9 @@ dxvk-native 与 x86recomp 运行时没有 OpenHarmony 平台层（窗口/输入/
 - 联想拯救者 Y700（Lenovo TB323FU），骁龙 8 Elite，Android 16：标题菜单、设置、
   安装器、导入数据包、进入游戏均正常；
 - 其他 arm64 Android 10+ 设备理论上可用，欢迎反馈；
-- Linux x86-64 桌面版：在 WSLg（Debian 12 rootfs）上验证了启动、开场与标题画面
-  （丝带按钮、新图标、中文界面），见上节；Steam Deck 等真机欢迎反馈。
+- Linux x86-64 桌面版：在 WSLg（Debian 12 rootfs，2560×1600）上验证了启动、开场与标题
+  画面，以及窗口/全屏切换、游戏内分辨率切换和设置的保存与恢复（见上节）；arm64 版只做了
+  构建与包内 ELF 核对，未实机运行；Steam Deck 等真机欢迎反馈。
 
 ## 已知问题
 
@@ -208,11 +212,13 @@ cd platforms/android
 ./gradlew assembleRelease
 ```
 
-Linux x86-64（Steam Deck / 桌面目标）走上游流程：准备宿主机工具后由
-`platforms/deps.sh linux-x86_64` 拉齐交叉依赖，再由 `platforms/build.sh linux-x86_64`
-构建并用 `platforms/linux/package.sh` 打成 `.tar.gz`（产物在
-`.cache/outputs/linux-x86_64/dist/`）。我们这次在 WSL（Ubuntu 22.04）里用 clang-14 +
-lld-14 与 Debian 12 sysroot（`platforms/linux/sysroot.py`）配置 `h4/` 构建、再打包。
+Linux 桌面版（`linux-x86_64` 与 `linux-arm64`，Steam Deck 也属于前者）走上游流程：准备
+宿主机工具后由 `platforms/deps.sh linux-x86_64` 拉齐交叉依赖，再由
+`platforms/build.sh linux-x86_64` 构建并用 `platforms/linux/package.sh` 打成 `.tar.gz` 与
+`.AppImage`（产物在 `.cache/outputs/linux-x86_64/dist/`）。我们这次在 WSL（Ubuntu 22.04）
+里用 clang-14 + lld-14 与 Debian 12 sysroot（`platforms/linux/sysroot.py`）配置 `h4/`
+构建、再打包；arm64 用 aarch64 交叉工具链，`platforms/linux/appimage.sh` 会自动取对应的
+`appimagetool` 与运行时。
 
 库源码在 `h4/`，安装器在 `h4/src/install/`，中文词表在 `h4/ui_text/zh.json`，
 内嵌字体在 `h4/fonts/`。详见上游文档。

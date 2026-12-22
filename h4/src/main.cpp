@@ -3,7 +3,7 @@
 //
 //   h4 [--game-dir DIR] [-- GAME ARGS...]
 //
-// DIR is the game install (the folder with heroes4.exe, Data/, maps/).
+// DIR is the game install (the folder with h4mod.exe, Data/, maps/).
 // Defaults to $H4_GAME_DIR. Set H4_TRACE=1 to log every HLE call.
 //
 // iOS and Android have no launcher (platforms/macos-dmg/launcher on the Mac): MobileSetup
@@ -42,12 +42,13 @@ static int mkdir(const char* path, int) { return _mkdir(path); }
 // The Linux (Steam Deck) and Mac app builds (H4_DESKTOP_APP, platforms/build.sh linux|macos-*) work
 // the same way: the game installed by the app into ~/.local/share/ReHoMM4 (Linux) or
 // ~/Library/Application Support/ReHoMM4 (Mac).
-#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS) || defined(H4_DESKTOP_APP) || \
-    defined(H4_SWITCH_APP)
+#if defined(__ANDROID__) || defined(H4_OHOS_APP) || (defined(__APPLE__) && TARGET_OS_IOS) || \
+    defined(H4_DESKTOP_APP) || defined(H4_SWITCH_APP)
 #define H4_MOBILE 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>  // main() is SDL's entry point there
 #include <fcntl.h>
+#include <signal.h>  // the OHOS abort report (main)
 #include <sys/stat.h>  // umask (the log and the saves stay readable with adb)
 #include <unistd.h>
 #endif
@@ -201,6 +202,8 @@ std::string AppWings() {
   SDL_SaveFile((dir + "/index.txt").c_str(), index.data(), index.size());  // last: marks it whole
   std::printf("h4: wings: copied to %s\n", dir.c_str());
   return dir;
+#elif defined(H4_OHOS_APP)
+  return "";  // the wings are not shipped in the HAP yet
 #else
   const char* base = SDL_GetBasePath();
   const std::string dir = std::string(base ? base : "./") + "wings";
@@ -329,13 +332,20 @@ void MobileDirs(std::string* user_files, std::string* data) {
   // settings in player/; the installer files put there are found by the installer.
   *user_files = "sdmc:/switch/ReHoMM4";
   *data = *user_files + "/player";
+#elif defined(H4_OHOS_APP)
+  // The app's sandbox: /data/storage/el2/base/files/ReHoMM4 (SDL's pref dir): the game in
+  // game/, saves and settings in player/.
+  // (SDL 3.5 returns a const string here: no SDL_free.)
+  const char* pref = SDL_GetPrefPath("games.hazzard", "ReHoMM4");
+  *user_files = pref ? pref : ".";
+  *data = *user_files + "/player";
 #elif defined(H4_DESKTOP_APP)
   // .../ReHoMM4: the game in game/, saves and settings in player/. Linux:
   // $XDG_DATA_HOME (~/.local/share); Mac: ~/Library/Application Support.
   const char* home = std::getenv("HOME");
 #if defined(_WIN32)
 #if defined(H4_WINDOWS_APP)
-  // The portable executable is put beside heroes4.exe.  Player data stays out
+  // The portable executable is put beside the mod's folder (h4mod.exe).  Player data stays out
   // of the game installation, so an update never touches saves or settings.
   const char* base = SDL_GetBasePath();
   *user_files = base ? base : ".";
@@ -379,7 +389,7 @@ void MobileDirs(std::string* user_files, std::string* data) {
 
 // The launcher's work (platforms/macos-dmg/launcher/launcher.c): player data dir, log,
 // screen defaults, the game folder. Returns the game dir or "".
-std::string g_install_auto;  // --install-auto=files|gog|folder:<path> (testing)
+std::string g_install_auto;  // --install-auto=zip:<path> (testing)
 
 std::string MobileSetup() {
   std::string files, data;
@@ -392,7 +402,7 @@ std::string MobileSetup() {
   MakeDirs(data + "/logs");
   MakeDirs(files);
   setenv("XDG_DATA_HOME", (data + "/data").c_str(), 0);
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(H4_OHOS_APP)
   // The phone's adb shell cannot read files the app owns: keep the log and the hang dumps
   // world-readable so a test can look at them.
   umask(0);
@@ -401,7 +411,7 @@ std::string MobileSetup() {
   rename(log.c_str(), (log + ".1").c_str());  // the previous run's log survives one start
   int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd >= 0) {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(H4_OHOS_APP)
     // The phone's adb shell reads this copy while testing (the files API gives the app's own
     // files 0640 whatever the umask says).
     fchmod(fd, 0644);
@@ -416,7 +426,7 @@ std::string MobileSetup() {
   setvbuf(stdout, nullptr, _IOLBF, 0);
   setvbuf(stderr, nullptr, _IOLBF, 0);
 #endif
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(H4_OHOS_APP)
   // The same on a phone: a crash or a hang there would otherwise lose every buffered line and
   // leave only the first block of the log.
   setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -430,7 +440,7 @@ std::string MobileSetup() {
   std::printf("h4: ReHoMM4 %s, applet type %d, %s\n", H4_VERSION_STRING, int(appletGetAppletType()),
               appletGetOperationMode() == AppletOperationMode_Handheld ? "handheld" : "docked");
   std::printf("h4: log %s (%s)\n", log.c_str(), fd >= 0 ? "written" : std::strerror(errno));
-  for (const std::string& p : {std::string("sdmc:/switch"), files, files + "/game", files + "/game/heroes4.exe",
+  for (const std::string& p : {std::string("sdmc:/switch"), files, files + "/game", files + "/game/h4mod.exe",
                                files + "/game/Data", files + "/game/Data/heroes4.h4r", data})
     std::printf("h4: %s: %s\n", p.c_str(), WhatIs(p).c_str());
 #endif
@@ -448,9 +458,9 @@ std::string MobileSetup() {
     }
     std::fclose(f);
   }
-  // Testing the installer on a device: H4_INSTALL_AUTO=zip:<path> (or files, gog, folder:<path>) in
-  // that env file plays that button's job before the installer opens (the command line cannot carry
-  // it there). Read here, where the env file was just loaded, so it is in time for the installer.
+  // Testing the installer on a device: H4_INSTALL_AUTO=zip:<path> in that env file imports the
+  // archive before the installer opens (the command line cannot carry it there). Read here, where
+  // the env file was just loaded, so it is in time for the installer.
   if (const char* sub = std::getenv("H4_INSTALL_AUTO"); sub && *sub) g_install_auto = sub;
   h4::LoadSkipIntro(data + "/skip_intro");
   // The touch mode (the settings' "Trackpad mode"), in <data>/touchpad: "1" a trackpad, else the
@@ -475,8 +485,8 @@ std::string MobileSetup() {
     else if (h4::UiWords("zh"))
       h4::SetUiLanguageChoice("zh");
   }
-#if defined(__ANDROID__) || defined(__APPLE__)
-  h4::LoadRenderer(data);  // before the graphics device is made
+#if defined(__ANDROID__) || defined(__APPLE__) || defined(H4_OHOS_APP)
+  h4::LoadRenderer(data);  // before the graphics device is made (H4_OHOS_APP: forces the CPU device, see renderer.cpp)
 #endif
   // The layout when none is chosen: 1280x1024 on the Android app (the mod's battle screens are
   // laid out for the 1280x1024 interface: at 1024x768 the top and bottom ranks are cut off by
@@ -486,6 +496,8 @@ std::string MobileSetup() {
   // each kept apart.
 #if defined(__ANDROID__)
   h4::LoadLayout(data, "1280");
+#elif defined(H4_OHOS_APP)
+  h4::LoadLayout(data, "1280");  // the mod's battle screens are laid out for 1280x1024
 #elif defined(__APPLE__) && TARGET_OS_IOS
   h4::LoadLayout(data, "1024");
 #elif defined(H4_SWITCH_APP)
@@ -506,14 +518,19 @@ std::string MobileSetup() {
 #endif
   h4::LoadFilter(data + "/filter");  // before the default below
   h4::LoadPadConfig(data + "/gamepad.conf");
-#if defined(H4_DESKTOP_APP)
+#if defined(H4_DESKTOP_APP) && !defined(H4_OHOS_APP)
   h4::LoadWindowMode(data + "/windowed");
 #endif
+#if defined(H4_DESKTOP_APP) && !defined(H4_OHOS_APP)
+  // The desktop apps keep the game's own display settings: 800x600, 1024x768 or 1280x1024, a
+  // window of exactly that size or full screen (resolution.cpp). Not the phone apps' "wide" screen.
+#else
   setenv("H4_RESOLUTION", "wide", 0);
+#endif
   setenv("H4_FILTER", "fsr", 0);
   setenv("H4_DEBAND", "1", 0);
   setenv("H4_SHARPNESS", "0.2", 0);
-#if defined(H4_DESKTOP_APP)
+#if defined(H4_DESKTOP_APP) && !defined(H4_OHOS_APP)
   // Saves in iCloud Drive/ReHOMM4 (Mac, save_sync_apple.mm) or ~/ReHOMM4 (Linux, save_sync.cpp),
   // with an rclone remote around it when sync.conf names one.
   h4::StartSaveSync(data);
@@ -558,16 +575,15 @@ std::string MobileSetup() {
     std::fflush(stdout);
     return game;
   };
-  // A game folder is only usable when the game's launcher is in it: an import that failed half way
-  // leaves a half unpacked folder, and the app must offer the installer again instead of failing to
-  // start that.
+  // A game folder is only usable when the mod's engine (h4mod.exe) is in it: an import that failed
+  // half way leaves a half unpacked folder, and the app must offer the installer again instead of
+  // failing to start that.
   auto usable = [](const std::string& dir) {
-    return IsDir(dir) && (IsFile(dir + "/h4mod.exe") || IsFile(dir + "/heroes4.exe"));
+    return IsDir(dir) && IsFile(dir + "/h4mod.exe");
   };
-  // The portable Windows release is unpacked directly into an existing GOG
-  // installation, so its launcher and heroes4.exe are siblings.
+  // The portable Windows release holds the mod's folder itself: h4mod.exe beside the app.
 #if defined(H4_WINDOWS_APP)
-  if (IsFile(files + "/heroes4.exe")) return use_game(files);
+  if (IsFile(files + "/h4mod.exe")) return use_game(files);
 #endif
   // A translated copy made by hand (game-<code>) when that language is asked for, else game/.
   const char* lang = std::getenv("H4_LANG");
@@ -580,9 +596,7 @@ std::string MobileSetup() {
       std::printf("h4: %s/%s is there but holds no game (an unfinished import?); the installer is offered\n",
                   files.c_str(), d.c_str());
       if (std::getenv("H4_INSTALL_DEBUG"))
-        std::printf("h4: heroes4.exe: %s; h4mod.exe: %s\n",
-                    WhatIs(files + "/" + d + "/heroes4.exe").c_str(),
-                    WhatIs(files + "/" + d + "/h4mod.exe").c_str());
+        std::printf("h4: h4mod.exe: %s\n", WhatIs(files + "/" + d + "/h4mod.exe").c_str());
     }
 #if defined(H4_SWITCH_APP)
     if (!d.empty()) std::printf("h4: looked for the game in %s/%s: %s\n", files.c_str(), d.c_str(), WhatIs(files + "/" + d).c_str());
@@ -598,8 +612,8 @@ std::string MobileSetup() {
       if (!d.empty() && usable(install_files + "/" + d)) return use_game(install_files + "/" + d);
   }
 #endif
-  // No game yet: the in-app installer (GOG.com download or GOG's offline installer). Where it
-  // was looked for, and what is there, in the log (a device's card: the folder named otherwise).
+  // No game yet: the in-app installer (import the mod's data archive). Where it was looked for,
+  // and what is there, in the log (a device's card: the folder named otherwise).
   std::printf("h4: no game in %s/game; %s holds:", files.c_str(), files.c_str());
   if (DIR* d = opendir(files.c_str())) {
     while (const dirent* e = readdir(d))
@@ -664,10 +678,8 @@ std::string GameDirNextToExe() {
       if (!line.empty()) return line;
     }
   }
-  for (const char* exe : {"h4mod.exe", "heroes4.exe"}) {
-    std::ifstream probe((dir + "\\" + exe).c_str(), std::ios::binary);
-    if (probe) return dir;
-  }
+  std::ifstream probe((dir + "\\h4mod.exe").c_str(), std::ios::binary);
+  if (probe) return dir;
   return std::string();
 }
 
@@ -756,12 +768,12 @@ int main(int argc, char** argv) {
   h4::install::PlatformInit();
 #elif defined(H4_SWITCH_APP)
   h4::install::PlatformInit();
+#elif defined(H4_OHOS_APP)
+  h4::install::PlatformInit();
 #endif
 #if defined(H4_MOBILE)
-  // Testing the installer on a device: --install-auto=files|gog presses that button (folder:<path>:
-  // that folder as the installed game picked; files-fd:
-  // files, read through descriptors as picked files are);
-  // --files-dir=<subfolder> is H4_FILES_DIR, --lang=<code> H4_LANG (Android has no
+  // Testing the installer on a device: --install-auto=zip:<path> imports that archive at once (as
+  // if picked); --files-dir=<subfolder> is H4_FILES_DIR, --lang=<code> H4_LANG (Android has no
   // environment to pass).
   for (int i = 1; i < argc; i++)
     if (!std::strncmp(argv[i], "--install-auto=", 15) || !std::strncmp(argv[i], "--files-dir=", 12) ||
@@ -776,6 +788,24 @@ int main(int argc, char** argv) {
   if (const char* sub = std::getenv("H4_INSTALL_AUTO")) g_install_auto = sub;
   if (game_dir.empty()) game_dir = MobileSetup();
   if (game_dir.empty()) return 2;
+#if defined(H4_OHOS_APP)
+  // A fatal signal that is neither a guest fault nor a fault in the arena (an abort from an
+  // assert or a C++ exception, an illegal instruction) would leave the log ending in mid-air:
+  // one line says what ended the process; the system's own crash log has the rest.
+  for (int sig : {SIGABRT, SIGILL, SIGFPE, SIGTRAP}) {
+    struct sigaction sa{};
+    sa.sa_handler = [](int s) {
+      const char* name = s == SIGABRT ? "SIGABRT (abort/assert)"
+                        : s == SIGILL ? "SIGILL" : s == SIGFPE ? "SIGFPE" : "SIGTRAP";
+      char b[160];
+      int n = std::snprintf(b, sizeof b, "\nFATAL: process ended by signal %d: %s\n", s, name);
+      (void)!write(2, b, size_t(n));
+      signal(s, SIG_DFL);
+      raise(s);
+    };
+    sigaction(sig, &sa, nullptr);
+  }
+#endif
   // The game is landscape only (Info.plist / the Android manifest allow portrait for the
   // installer screen).
   SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
@@ -813,7 +843,7 @@ int main(int argc, char** argv) {
     std::rename(log.c_str(), (log + ".1").c_str());
     const int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(H4_OHOS_APP)
       // The phone gives the app's own files 0640 whatever the umask says: the adb shell must be
       // able to read the log of a device that hung (test builds; the report is the whole point).
       fchmod(fd, 0644);
@@ -870,13 +900,12 @@ int main(int argc, char** argv) {
   }
 #endif
 
-  // A mod build ships its engine as another EXE beside the retail one
-  // (h4mod.exe: same image layout, plus patches that keep code in the raw
-  // tail of .text and in the header page). Lift that file when it is there,
-  // so the lifted code matches the image this run loads.
-  std::string exe_name = "heroes4.exe";
+  // This port runs the mod version. Its engine is a separate EXE beside the
+  // retail one (h4mod.exe: same image layout, plus patches that keep code in
+  // the raw tail of .text and in the header page). Lift that file, so the
+  // lifted code matches the image this run loads.
+  const std::string exe_name = "h4mod.exe";
   struct stat st;
-  if (stat((game_dir + "/h4mod.exe").c_str(), &st) == 0) exe_name = "h4mod.exe";
   std::string exe = game_dir + "/" + exe_name;
   if (stat(exe.c_str(), &st) != 0) {
     std::fprintf(stderr, "h4: %s not found\n", exe.c_str());
@@ -887,11 +916,11 @@ int main(int argc, char** argv) {
   game.id = "h4";
   game.guest_dir = "C:\\Heroes4";
   game.exe_name = exe_name;
-  // Patched retail builds of the engine start at a loader stub in the raw
-  // slack past .text (it loads dll.dll, calls its "zk" export and installs
-  // the glyph table it returns, then jumps to the CRT startup). The stub is
-  // x86 code in a DLL call, so the port starts at the CRT startup instead
-  // and mod_loader.cpp installs the table the same way the stub did.
+  // The mod's engine starts at a loader stub in the raw slack past .text (it
+  // loads dll.dll, calls its "zk" export and installs the glyph table it
+  // returns, then jumps to the CRT startup). The stub is x86 code in a DLL
+  // call, so the port starts at the CRT startup instead and mod_loader.cpp
+  // installs the table the same way the stub did.
   game.entry = 0x008E3981;
   if (stat((game_dir + "/8bpp16.fon").c_str(), &st) == 0) {
     game.pre_start = [game_dir] {

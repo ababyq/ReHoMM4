@@ -25,6 +25,8 @@
 #include <string>
 #include <vector>
 
+#include <SDL3/SDL.h>
+
 #include "intro.h"
 #include "runtime/audio/source.h"
 #include "runtime/guest_alloc.h"
@@ -66,6 +68,7 @@ struct Dib {
   int w = 0, h = 0, bpp = 0;
   uint32_t pitch = 0;
   bool bottom_up = false;
+  uint32_t rm = 0, gm = 0, bm = 0;  // 16 bpp colour masks (BI_BITFIELDS or 5-5-5)
 };
 
 struct Dc {
@@ -84,6 +87,7 @@ struct Pixels {
   uint8_t* p = nullptr;
   int w = 0, h = 0, bpp = 0;
   int64_t pitch = 0;  // negative for bottom-up DIBs (row 0 is the last)
+  uint32_t rm = 0, gm = 0, bm = 0;  // 16 bpp colour masks
 };
 
 bool PixelsOf(uint32_t hdc, Pixels* out) {
@@ -96,6 +100,9 @@ bool PixelsOf(uint32_t hdc, Pixels* out) {
     out->pitch = int32_t(Rd32(desc + 16));
     out->bpp = int(Rd32(desc + 72 + 12));  // ddpfPixelFormat.dwRGBBitCount
     out->p = GPtr(Rd32(desc + 36));        // lpSurface
+    out->rm = Rd32(desc + 72 + 16);
+    out->gm = Rd32(desc + 72 + 20);
+    out->bm = Rd32(desc + 72 + 24);
     return true;
   }
   auto b = g_dibs.find(d->second.selected);
@@ -106,6 +113,9 @@ bool PixelsOf(uint32_t hdc, Pixels* out) {
   out->bpp = dib.bpp;
   out->pitch = dib.bottom_up ? -int64_t(dib.pitch) : int64_t(dib.pitch);
   out->p = GPtr(dib.bits) + (dib.bottom_up ? int64_t(dib.pitch) * (dib.h - 1) : 0);
+  out->rm = dib.rm;
+  out->gm = dib.gm;
+  out->bm = dib.bm;
   return true;
 }
 
@@ -155,6 +165,20 @@ HLE("gdi32.dll", CreateDIBSection, 6) {
     if (ppv) Wr32(ppv, 0);
     return 0;
   }
+  if (dib.bpp == 16) {
+    // BI_BITFIELDS (3): the masks follow the 40-byte header and also sit at
+    // offset 40 of the V4/V5 headers; a plain 16 bpp DIB is 5-5-5.
+    if (uint32_t(Rd32(bmi + 16)) == 3) {
+      dib.rm = Rd32(bmi + 40);
+      dib.gm = Rd32(bmi + 44);
+      dib.bm = Rd32(bmi + 48);
+    }
+    if (!dib.rm) {
+      dib.rm = 0x7C00;
+      dib.gm = 0x03E0;
+      dib.bm = 0x001F;
+    }
+  }
   dib.pitch = (uint32_t(dib.w) * dib.bpp + 31) / 32 * 4;
   uint32_t size = (dib.pitch * dib.h + 0xFFF) & ~0xFFFu;
   dib.block = dib.bits = GuestBlock(size);
@@ -165,7 +189,18 @@ HLE("gdi32.dll", CreateDIBSection, 6) {
   return handle;
 }
 
-// (dst, x, y, w, h, src, sx, sy, rop): SRCCOPY between same-depth DCs.
+// Expands a masked colour value to 8 bits per channel.
+void Expand(uint32_t v, uint32_t mask, int* out) {
+  int shift = 0;
+  while (mask && !(mask & 1)) { mask >>= 1; shift++; }
+  if (!mask) { *out = 0; return; }
+  uint32_t m = (v >> shift) & mask;
+  *out = int(m * 255u / mask);
+}
+
+// (dst, x, y, w, h, src, sx, sy, rop): SRCCOPY. Equal depths are copied;
+// a 16 bpp DIB blitted onto a 32 bpp surface DC (or the reverse) is colour
+// converted as GDI's BitBlt does between DCs of different colour depths.
 HLE("gdi32.dll", BitBlt, 9) {
   constexpr uint32_t kSrcCopy = 0x00CC0020;
   uint32_t rop = Arg(c, 8);
@@ -179,10 +214,6 @@ HLE("gdi32.dll", BitBlt, 9) {
           uint32_t(Arg(c, 5)));
     return 1;
   }
-  if (d.bpp != s.bpp) {
-    WarnF("h4: BitBlt %d bpp -> %d bpp not handled", s.bpp, d.bpp);
-    return 1;
-  }
   // Clip to both bitmaps.
   if (x < 0) { sx -= x; w += x; x = 0; }
   if (y < 0) { sy -= y; h += y; y = 0; }
@@ -191,6 +222,51 @@ HLE("gdi32.dll", BitBlt, 9) {
   w = std::min({w, d.w - x, s.w - sx});
   h = std::min({h, d.h - y, s.h - sy});
   if (w <= 0 || h <= 0) return 1;
+  if (d.bpp != s.bpp) {
+    bool ok = (s.bpp == 16 && d.bpp == 32) || (s.bpp == 32 && d.bpp == 16) ||
+              (s.bpp == 24 && d.bpp == 32) || (s.bpp == 32 && d.bpp == 24) ||
+              (s.bpp == 16 && d.bpp == 24) || (s.bpp == 24 && d.bpp == 16);
+    if (!ok || !s.rm || !d.rm) {
+      WarnF("h4: BitBlt %d bpp -> %d bpp not handled", s.bpp, d.bpp);
+      return 1;
+    }
+    auto read_src = [&](const uint8_t* q, int* r, int* g, int* b) {
+      if (s.bpp == 16) {
+        uint32_t v = q[0] | (uint32_t(q[1]) << 8);
+        Expand(v, s.rm, r); Expand(v, s.gm, g); Expand(v, s.bm, b);
+      } else {
+        // 24/32 bpp without 16 bpp masks: BGR byte order.
+        *b = q[0]; *g = q[1]; *r = q[2];
+      }
+    };
+    auto pack = [](uint32_t mask, int c) -> uint32_t {
+      int shift = 0;
+      uint32_t m = mask;
+      while (m && !(m & 1)) { m >>= 1; shift++; }
+      return m ? (uint32_t(c * int(m) / 255) << shift) & mask : 0;
+    };
+    auto write_dst = [&](uint8_t* q, int r, int g, int b) {
+      if (d.bpp == 32) {
+        uint32_t v = pack(d.rm, r) | pack(d.gm, g) | pack(d.bm, b);
+        q[0] = uint8_t(v); q[1] = uint8_t(v >> 8); q[2] = uint8_t(v >> 16); q[3] = 0;
+      } else if (d.bpp == 24) {
+        q[0] = uint8_t(b); q[1] = uint8_t(g); q[2] = uint8_t(r);
+      } else {
+        uint32_t v = pack(d.rm, r) | pack(d.gm, g) | pack(d.bm, b);
+        q[0] = uint8_t(v); q[1] = uint8_t(v >> 8);
+      }
+    };
+    for (int row = 0; row < h; row++) {
+      const uint8_t* sp = s.p + (sy + row) * s.pitch + int64_t(sx) * (s.bpp / 8);
+      uint8_t* dp = d.p + (y + row) * d.pitch + int64_t(x) * (d.bpp / 8);
+      for (int col = 0; col < w; col++) {
+        int r, g, b;
+        read_src(sp + col * (s.bpp / 8), &r, &g, &b);
+        write_dst(dp + col * (d.bpp / 8), r, g, b);
+      }
+    }
+    return 1;
+  }
   const int bytes = d.bpp / 8;
   for (int row = 0; row < h; row++)
     std::memmove(d.p + (y + row) * d.pitch + int64_t(x) * bytes,
@@ -312,6 +388,42 @@ HLE_NAMED("ddraw.dll", "IDirectDrawClipper::IsClipListChanged", H4_DDC_IsClipLis
   Wr32(Arg(c, 1), 0);
   return 0;
 }
+// IDirectDrawClipper::GetClipList(this, lpRect, lpClipList, lpdwSize): on
+// Windows the clip list of a clipper attached to a window is the window's
+// client area in screen coordinates, and the game reads it (as an RGNDATA of
+// RECTs) to find the rectangles of the frame that are visible: its windowed
+// path at the 800 layout presents through the clipper. One rectangle here,
+// the client area (in the screen's own coordinates, which is what the game's
+// rects are: the window is the display). *lpdwSize is 32 + 16 per rectangle.
+HLE_NAMED("ddraw.dll", "IDirectDrawClipper::GetClipList", H4_DDC_GetClipList, 4) {
+  const uint32_t lpRect = Arg(c, 1), lpClipList = Arg(c, 2), lpSize = Arg(c, 3);
+  if (!lpSize) return 0x80070057;  // E_INVALIDARG
+  int w = 0, h = 0;
+  if (SDL_Window** wins = SDL_GetWindows(nullptr)) {
+    if (wins[0]) SDL_GetWindowSizeInPixels(wins[0], &w, &h);
+    SDL_free(wins);
+  }
+  if (w <= 0 || h <= 0) return 0x80004005;  // E_FAIL: no window to clip to
+  const int n = 1;
+  const uint32_t bytes = 32 + 16 * uint32_t(n);
+  if (lpClipList) {
+    uint32_t b = lpClipList;
+    Wr32(b + 0, 32);   // dwSize (RGNDATAHEADER)
+    Wr32(b + 4, 1);    // iType: RDH_RECTANGLES
+    Wr32(b + 8, uint32_t(n));  // nCount
+    Wr32(b + 12, 16);  // nRgnSize
+    Wr32(b + 16, 0);   // rcBound
+    Wr32(b + 20, 0);
+    Wr32(b + 24, uint32_t(w));
+    Wr32(b + 28, uint32_t(h));
+    Wr32(b + 32, 0);
+    Wr32(b + 36, 0);
+    Wr32(b + 40, uint32_t(w));
+    Wr32(b + 44, uint32_t(h));
+  }
+  Wr32(lpSize, bytes);
+  return 0;
+}
 
 
 // ---- COM methods the runtime's interfaces list but do not implement
@@ -366,7 +478,6 @@ HLE_NAMED("dsound.dll", "IDirectSoundBuffer8::GetObjectInPath", H4_ComFallback35
 HLE_NAMED("dsound.dll", "IDirectSound3DBuffer::GetConeAngles", H4_ComFallback36, 3) { return ComFallback(c, "IDirectSound3DBuffer::GetConeAngles", false, -1); }
 HLE_NAMED("dsound.dll", "IDirectSound3DBuffer::GetConeOrientation", H4_ComFallback37, 2) { return ComFallback(c, "IDirectSound3DBuffer::GetConeOrientation", false, -1); }
 HLE_NAMED("dsound.dll", "IDirectSound3DBuffer::GetConeOutsideVolume", H4_ComFallback38, 2) { return ComFallback(c, "IDirectSound3DBuffer::GetConeOutsideVolume", false, -1); }
-HLE_NAMED("ddraw.dll", "IDirectDrawClipper::GetClipList", H4_ComFallback39, 4) { return ComFallback(c, "IDirectDrawClipper::GetClipList", false, -1); }
 HLE_NAMED("ddraw.dll", "IDirectDrawClipper::Initialize", H4_ComFallback40, 3) { return ComFallback(c, "IDirectDrawClipper::Initialize", true, -1); }
 HLE_NAMED("ddraw.dll", "IDirectDrawClipper::SetClipList", H4_ComFallback41, 3) { return ComFallback(c, "IDirectDrawClipper::SetClipList", true, -1); }
 
@@ -384,9 +495,6 @@ HLE("user32.dll", SetMenu, 2) {
   return 1;
 }
 HLE("user32.dll", GetMenu, 1) { return g_menu; }
-
-// Windows here have no frame: the window rectangle is the client's.
-HLE("user32.dll", AdjustWindowRectEx, 4) { return 1; }
 
 // (POINT by value): the game only asks whether the pointer is over its
 // window, the one active window.

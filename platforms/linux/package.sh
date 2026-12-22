@@ -9,6 +9,8 @@
 #   ReHoMM4/install-desktop-entry.sh   adds it to the desktop's menu (Steam Deck: Desktop Mode)
 #
 #   platforms/linux/package.sh <build dir> [linux|linux-arm64]
+# Also made: the same folder as a single-file AppImage, HeroesIV-linux-<arch>.AppImage
+# (platforms/linux/appimage.sh; H4_APPIMAGE=0 skips it).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$ROOT/platforms/env.sh" "${2:-linux-x86_64}"
@@ -47,10 +49,10 @@ chmod 755 "$D/install-desktop-entry.sh"
 cat > "$D/README.txt" <<'TXT'
 Heroes of Might and Magic IV for Linux and the Steam Deck (ReHoMM4)
 
-Run ./ReHoMM4. The first time it installs the game from your GOG copy: download the Windows
-installer from your GOG library (setup_heroes_of_might_and_magic_4_complete_...exe and its -1.bin)
-into ~/Downloads; the game finds them there (or pick both). It is unpacked into
-~/.local/share/ReHoMM4/game; saves and settings go to ~/.local/share/ReHoMM4/player.
+Run ./ReHoMM4. The first time it asks for the mod-version game data: put the mod's data
+archive (.zip, the version that runs h4mod.exe) anywhere and pick it in the installer; it is
+unpacked into ~/.local/share/ReHoMM4/game. An already unpacked mod folder (with h4mod.exe in
+it) can also be copied there by hand. Saves and settings go to ~/.local/share/ReHoMM4/player.
 
 Steam Deck: in Desktop Mode, unpack this folder (e.g. to ~/Games), then in Steam: Add a Game >
 Add a Non-Steam Game > Browse > ReHoMM4. Back in Game Mode it is in your library. The trackpad
@@ -61,3 +63,7 @@ Language: Steam > the game > Properties > Launch options: --lang=<code> (uk Ukra
 TXT
 tar -czf "$OUT/HeroesIV-linux-$ARCH.tar.gz" -C "$OUT" ReHoMM4
 echo "$TARGET: $OUT/HeroesIV-linux-$ARCH.tar.gz ($(du -sh "$OUT/HeroesIV-linux-$ARCH.tar.gz" | cut -f1))"
+if [[ "${H4_APPIMAGE:-1}" != 0 ]]; then
+  bash "$ROOT/platforms/linux/appimage.sh" "$TARGET" ||
+    echo "warning: no AppImage (platforms/linux/appimage.sh failed; the .tar.gz is above)"
+fi

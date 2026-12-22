@@ -8,19 +8,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
-#if defined(_WIN32)
-#ifndef O_CLOEXEC
-#define O_CLOEXEC 0
-#endif
-// POSIX's: an existing variable kept unless `overwrite`.
-static int setenv(const char* name, const char* value, int overwrite) {
-  if (!overwrite && std::getenv(name)) return 0;
-  return _putenv_s(name, value);
-}
-#endif
-#if defined(__APPLE__)
-#include <copyfile.h>
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -31,7 +18,6 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include <functional>
 #include <map>
 #include <memory>
-#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -39,9 +25,7 @@ static int setenv(const char* name, const char* value, int overwrite) {
 #include <zlib.h>
 
 #include "app_ui/text.h"  // the app's font (with Chinese), for the installer's own words
-#include "install/gog.h"
 #include "install/hash.h"
-#include "install/inno.h"
 #include "install/manifest.h"
 #include "install/platform.h"
 #include "install/task.h"
@@ -54,11 +38,8 @@ namespace h4::install {
 namespace {
 
 constexpr uint64_t kMB = 1000 * 1000;
-// In a game folder installed from GOG in another language than English: that language's code.
-constexpr const char* kGameLanguage = "rehomm4-language";
-constexpr uint64_t kSlack = 64 * kMB;  // free space kept beyond the game
 
-enum class Screen { Menu, Picking, Busy, Error, Done, Language };
+enum class Screen { Menu, Picking, Busy, Error, Done };
 
 struct Button {
   SDL_FRect r{};
@@ -369,7 +350,7 @@ SDL_Window* CreateUiWindow() {
 
 std::string Megabytes(uint64_t b) { return std::to_string((b + kMB / 2) / kMB) + " MB"; }
 
-enum { kGog = 1, kFiles, kFolder, kZip, kCancel, kBack, kSignOut, kQuit, kLanguage0 = 100 };
+enum { kZip = 1, kCancel, kBack, kQuit };
 
 class Installer {
  public:
@@ -399,19 +380,7 @@ class Installer {
     SDL_SetRenderVSync(ui_.ren, 1);
     SDL_DisableScreenSaver();  // a download takes minutes
     std::string result;
-    if (autostart_ == "files-fd") setenv("H4_TEST_FDS", "1", 1), autostart_ = "files";
-    if (autostart_ == "files") OnPress(kFiles);
-    if (autostart_ == "gog") OnPress(kGog);
     if (autostart_.rfind("zip:", 0) == 0) StartZipImport(PickedFile{autostart_.substr(4), ""});  // test: that archive
-    if (autostart_.rfind("folder:", 0) == 0) {  // test: that folder as if picked (desktop)
-      const std::string root = autostart_.substr(7);
-      std::vector<PickedFile> files;
-      std::error_code ec;
-      for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_regular_file())
-          files.push_back({it->path().string(), it->path().lexically_relative(root).generic_string()});
-      StartCopy(files);
-    }
     while (!quit_ && result.empty()) {
       SDL_Event e;
       while (SDL_PollEvent(&e)) {
@@ -442,9 +411,6 @@ class Installer {
   }
 
  private:
-  std::string Download() const { return files_ + "/game.download"; }
-  std::string Unpack() const { return files_ + "/game.unpack"; }
-
   // A tap on a button. SDL may report one tap as a finger and as the mouse both (and this window
   // is up before the runtime turns the hint for that off): a press within 400 ms and 40 pixels of
   // the last one is the same tap, not a second.
@@ -456,7 +422,8 @@ class Installer {
     OnPress(id);
   }
 
-  void OnPress(int id) {    if (!id) return;
+  void OnPress(int id) {
+    if (!id) return;
     if (id == kQuit) {  // an unfinished job stops (Run: cancelled, joined); a download continues next time
       fprintf(stderr, "installer: closed (%s)\n",
               screen_ == Screen::Menu ? "at the menu" : screen_ == Screen::Picking ? "waiting for picked files"
@@ -464,152 +431,22 @@ class Installer {
       quit_ = true;
       return;
     }
-    if (screen_ == Screen::Menu && id == kGog) StartGog();
-    else if (screen_ == Screen::Menu && id == kFiles) StartFiles();
-    else if (screen_ == Screen::Menu && id == kFolder) StartFolder();
-    else if (screen_ == Screen::Menu && id == kZip) StartZip();
-    else if (screen_ == Screen::Menu && id == kSignOut) { session_.SignOut(); RemoveTree(Download()); }
+    if (screen_ == Screen::Menu && id == kZip) StartZip();
     else if (screen_ == Screen::Busy && id == kCancel) task_->cancel = true;
     else if (screen_ == Screen::Error && id == kBack) screen_ = Screen::Menu;
-    else if (screen_ == Screen::Language && id == kBack) screen_ = Screen::Menu;
-    else if (screen_ == Screen::Language && id >= kLanguage0 && size_t(id - kLanguage0) < gog_langs_.size())
-      StartGogDownload(gog_langs_[size_t(id - kLanguage0)]);
   }
 
-  void StartGog() {
-    std::string err, code;
-    if (!session_.Resume(&err)) {
-      code = GogLoginCode(gog::LoginUrl());
-      FreshRenderer();
-      if (code.empty()) return;  // closed the login page
-    }
-    Start([this, code](Task* t, std::string* error) -> bool {
-      if (!code.empty()) {
-        t->SetPhase("Signing in to GOG");
-        if (!session_.SignIn(code, error)) return false;
-      }
-      t->SetPhase("Checking your GOG library");
-      bool owns = false;
-      if (!session_.OwnsGame(&owns, error)) return false;
-      if (!owns) {
-        *error = "This GOG account does not own Heroes of Might and Magic IV: Complete. "
-                 "Sign in with the account you bought it on (\"Forget GOG sign-in\" below).";
-        return false;
-      }
-      t->SetPhase("Getting the game's languages from GOG");
-      std::vector<std::string> langs;
-      if (!session_.Languages(&langs, error)) return false;
-      gog_langs_ = langs;
-      return true;
-    }, "");
-    listing_languages_ = true;
-  }
-
-  // After the login page (another activity, the main thread waiting in Java meanwhile): Android
-  // took the window's surface away, and the renderer drew into the dead one (a black screen) while
-  // the download went on. The events that came meanwhile handled, then a renderer made again
-  // (nothing of it kept: no textures).
-  void FreshRenderer() {
-#if defined(__ANDROID__)
-    SDL_PumpEvents();
-    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
-    ui_.tex.clear();  // the textures go with the renderer
-    ui_.bg = nullptr;
-    SDL_DestroyRenderer(ui_.ren);
-    ui_.ren = SDL_CreateRenderer(ui_.win, nullptr);
-    if (!ui_.ren) {
-      fprintf(stderr, "installer: no renderer after the login page: %s\n", SDL_GetError());
-      quit_ = true;
-      return;
-    }
-    SDL_SetRenderVSync(ui_.ren, 1);
-#endif
-  }
-
-  // The game in a language GOG has (gog::Session::Languages): English as it is, another one as its
-  // data with the English heroes4.exe; that language is marked in the game folder (kGameLanguage).
-  void StartGogDownload(const std::string& lang) {
-    fprintf(stderr, "installer: downloading the game from GOG in %s\n", lang.c_str());
-    Start([this, lang](Task* t, std::string* error) -> bool {
-      if (!EnoughSpace(Download(), error)) return false;
-      if (!session_.Download(Download(), lang, t, error)) return false;
-      const std::string marker = Download() + "/" + kGameLanguage;
-      std::remove(marker.c_str());
-      // Every chunk was checked by its MD5 as it came (gog.cpp): here only heroes4.exe.
-      if (!CheckExe(Download(), t, error)) return false;
-      if (lang != "en-US") {
-        if (FILE* f = fopen(marker.c_str(), "w")) {
-          fputs(lang.substr(0, 2).c_str(), f);
-          fclose(f);
-        }
-      }
-      session_.SignOut();  // not needed any more
-      return true;
-    }, Download());
-  }
-
-  // GOG's languages by name (the installer's font is ASCII only).
-  static std::string LanguageName(const std::string& code) {
-    static const std::pair<const char*, const char*> kNames[] = {
-        {"en-US", "English"},          {"fr-FR", "French (Francais)"}, {"de-DE", "German (Deutsch)"},
-        {"es-ES", "Spanish (Espanol)"}, {"it-IT", "Italian (Italiano)"}, {"pl-PL", "Polish (Polski)"},
-        {"ru-RU", "Russian"},          {"cs-CZ", "Czech (Cestina)"}};
-    for (const auto& [c, n] : kNames)
-      if (code == c) return n;
-    return code;
-  }
-
-  void StartFiles() {
-    // The installer in the app's folder (copied with Finder or adb), else
-    // the player picks it (the picker is polled from the main loop: PollPicked).
-    std::vector<PickedFile> files = inno::FilesIn(files_);
-    PickedFile exe, bin;
-    std::string err;
-#if defined(H4_DESKTOP_APP)
-    // Else where a browser saves them (both files from one folder: the app's own comes first).
-    const char* home = getenv("HOME");
-    if (home && !inno::FindInstaller(files, &exe, &bin, &err))
-      files = inno::FilesIn(std::string(home) + "/Downloads");
-#endif
-    picked_ = false;
-    own_installer_.clear();
-    if (inno::FindInstaller(files, &exe, &bin, &err)) {
-      // Copied into the app's own folder (Finder/Files on iOS, adb on Android, the SD card on the
-      // Switch): removed once the game is installed (about 1 GB). Never those elsewhere (~/Downloads).
-      for (const PickedFile* f : {&exe, &bin})
-        if (f->path.rfind(files_ + "/", 0) == 0) own_installer_.push_back(f->path);
-      if (getenv("H4_TEST_FDS")) {  // test: read them as picked files are (/proc/self/fd/N)
-        for (PickedFile* f : {&exe, &bin}) {
-          const int fd = open(f->path.c_str(), O_RDONLY | O_CLOEXEC);
-          if (fd >= 0) f->path = "/proc/self/fd/" + std::to_string(fd);
-        }
-      }
-      StartUnpack(exe, bin, EnglishExe(files));
-      return;
-    }
-    if (BeginPickFiles()) screen_ = Screen::Picking;
-    else ShowError("The file picker could not be opened.");
-  }
-
-  // An installed game: the player picks its folder (PollPicked), it is copied in.
-  void StartFolder() {
-    picking_folder_ = true;
-    if (BeginPickFiles(true)) screen_ = Screen::Picking;
-    else ShowError("The folder picker could not be opened.");
-  }
-
-  // A .zip holding the game's files (a ready "game" folder, or the mod's folder with h4mod.exe in
-  // it): picked with the system's file picker, unpacked into <files>/game (PollPicked,
-  // StartZipImport).
+  // A .zip holding the mod's folder (the one with h4mod.exe in it): picked with the system's file
+  // picker, unpacked into <files>/game (PollPicked, StartZipImport).
   void StartZip() {
     picking_zip_ = true;
     if (BeginPickFiles()) screen_ = Screen::Picking;
     else ShowError("The file picker could not be opened.");
   }
 
-  // Unpacks `archive` into <files>/game. The archive may hold the game's own folder (one folder
-  // with h4mod.exe or heroes4.exe in it): that folder's files are put at the top, so the game is
-  // found in <files>/game either way.
+  // Unpacks `archive` into <files>/game. The archive may hold the mod's folder (the one with
+  // h4mod.exe in it): that folder's files are put at the top, so the game is found in <files>/game
+  // either way.
   void StartZipImport(const PickedFile& file) {
     const std::string dest = files_ + "/game";
     const std::string archive = file.path;
@@ -632,12 +469,10 @@ class Installer {
       }
       auto has_game = [](const std::string& dir) {
         std::error_code ec;
-        for (const char* exe : {"h4mod.exe", "heroes4.exe"})
-          if (std::filesystem::exists(std::filesystem::path(dir) / exe, ec)) return true;
-        return false;
+        return std::filesystem::exists(std::filesystem::path(dir) / "h4mod.exe", ec);
       };
       if (has_game(dest)) return true;
-      // One level down only (a "game" folder, or "heroes4/game"): exactly one folder with the exe.
+      // One level down only (the mod's folder, or one folder around it): exactly one with the exe.
       t->SetPhase("Laying out the game's files");
       std::error_code ec;
       std::filesystem::path found;
@@ -650,7 +485,7 @@ class Installer {
           found = it->path();
         }
       if (found.empty()) {
-        *error = "The archive holds no game: no h4mod.exe or heroes4.exe in it.";
+        *error = "The archive holds no game: no h4mod.exe in it.";
         RemoveTree(dest);
         return false;
       }
@@ -665,7 +500,7 @@ class Installer {
       }
       std::filesystem::remove(found, ec);
       if (!has_game(dest)) {
-        *error = "The archive holds no game: no h4mod.exe or heroes4.exe in it.";
+        *error = "The archive holds no game: no h4mod.exe in it.";
         RemoveTree(dest);
         return false;
       }
@@ -677,7 +512,6 @@ class Installer {
     std::vector<PickedFile> files;
     if (!PickedFiles(&files)) return;
     if (files.empty()) {  // cancelled
-      picking_folder_ = false;
       picking_zip_ = false;
       screen_ = Screen::Menu;
       return;
@@ -685,287 +519,8 @@ class Installer {
     if (picking_zip_) {
       picking_zip_ = false;
       picked_ = true;
-      own_installer_.clear();  // picked: the player's archive, where they keep it
       StartZipImport(files[0]);
-      return;
     }
-    if (picking_folder_) {
-      picking_folder_ = false;
-      picked_ = true;
-      own_installer_.clear();
-      StartCopy(files);
-      return;
-    }
-    PickedFile exe, bin;
-    std::string err;
-    picked_ = true;
-    own_installer_.clear();  // picked: the player's files, where they keep them
-    if (!inno::FindInstaller(files, &exe, &bin, &err)) {
-      EndPickedFiles();
-      picked_ = false;
-      ShowError(err);
-      return;
-    }
-    StartUnpack(exe, bin, EnglishExe(files));
-  }
-
-  // heroes4.exe among the installer's files (put beside it, or picked with it): the English one,
-  // for an installer in another language (StartUnpack). None: an empty path.
-  static PickedFile EnglishExe(const std::vector<PickedFile>& files) {
-    for (const PickedFile& f : files) {
-      std::string n = f.name;
-      for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
-      if (n == "heroes4.exe") return f;
-    }
-    return {};
-  }
-
-  // The language of an installer in another language than English, by its file's name (GOG's
-  // names say it: "..._(french)_..."); "xx" when it does not (GogLanguageName: "Own").
-  static std::string InstallerLanguage(const std::string& name) {
-    std::string n = name;
-    for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
-    static const std::pair<const char*, const char*> kWords[] = {
-        {"french", "fr"}, {"german", "de"},  {"spanish", "es"}, {"italian", "it"},
-        {"polish", "pl"}, {"russian", "ru"}, {"czech", "cs"}};
-    for (const auto& [w, code] : kWords)
-      if (n.find(w) != std::string::npos) return code;
-    return "xx";
-  }
-
-  // The picked folder's files into Unpack(), under the English install's spelling (the folder may
-  // be the game's or one above it: where heroes4.exe is). Its archives may hold a translation (this
-  // app's, applied in place), so only heroes4.exe is checked by its SHA-256 (the app's code is made
-  // from it) and every other file of the install by being there.
-  void StartCopy(const std::vector<PickedFile>& files) {
-    fprintf(stderr, "installer: copying an installed game (%zu files)\n", files.size());
-    Start([this, files](Task* t, std::string* error) -> bool {
-      namespace fs = std::filesystem;
-      auto lower = [](std::string s) {
-        for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-        return s;
-      };
-      t->SetPhase("Looking at the folder");
-      std::string root;  // the folder of heroes4.exe, inside the picked one ("" or "a/b/")
-      bool found = false;
-      for (const PickedFile& f : files) {
-        const std::string n = lower(f.name);
-        if (n == "heroes4.exe" || (n.size() > 12 && n.compare(n.size() - 12, 12, "/heroes4.exe") == 0))
-          if (!found || f.name.size() < root.size() + 11) root = f.name.substr(0, f.name.size() - 11), found = true;
-      }
-      if (!found) {
-        *error = "There is no heroes4.exe in this folder. Pick the folder Heroes IV is installed in.";
-        return false;
-      }
-      // The install's spelling of every file and folder, by its lower case.
-      std::map<std::string, std::string> spelled;
-      for (const ManifestFile& m : Manifest())
-        for (size_t at = 0; at != std::string::npos;) {
-          at = std::string(m.path).find('/', at + 1);
-          const std::string part = std::string(m.path).substr(0, at);
-          spelled[lower(part)] = part;
-        }
-      auto respell = [&](const std::string& rel) {
-        std::string out;
-        for (size_t at = 0; at <= rel.size();) {
-          size_t slash = rel.find('/', at);
-          if (slash == std::string::npos) slash = rel.size();
-          const std::string whole = out + rel.substr(at, slash - at);
-          auto it = spelled.find(lower(whole));
-          out = it != spelled.end() ? it->second : whole;
-          if (slash < rel.size()) out += "/";
-          at = slash + 1;
-        }
-        return out;
-      };
-      std::vector<std::pair<std::string, std::string>> todo;  // source, path inside the game
-      uint64_t total = 0;
-      for (const PickedFile& f : files) {
-        if (f.name.size() <= root.size() || f.name.compare(0, root.size(), root) != 0) continue;
-        const std::string rel = f.name.substr(root.size());
-        if (rel.find("..") != std::string::npos) continue;
-        struct stat st;
-        if (stat(f.path.c_str(), &st) == 0) total += uint64_t(st.st_size);
-        todo.push_back({f.path, respell(rel)});
-      }
-      std::set<std::string> have;
-      for (const auto& f : todo) have.insert(lower(f.second));
-      for (const ManifestFile& m : Manifest())
-        if (!have.count(lower(m.path))) {
-          *error = std::string("This is not a whole Heroes IV: Complete install: ") + m.path + " is missing.";
-          return false;
-        }
-      RemoveTree(Unpack());
-      if (!EnoughSpace(Unpack(), error)) return false;
-      t->SetPhase("Copying the game");
-      t->total = total;
-      t->done = 0;
-      std::vector<char> buf(1 << 20);
-      for (const auto& [from, rel] : todo) {
-        if (t->cancel) return *error = "cancelled", false;
-        const std::string to = Unpack() + "/" + rel;
-        std::error_code ec;
-        fs::create_directories(fs::path(to).parent_path(), ec);
-#if defined(__APPLE__)
-        // A clone on the same APFS disk: no second copy of the data.
-        if (copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_DATA | COPYFILE_CLONE) == 0) {
-          struct stat st;
-          if (stat(to.c_str(), &st) == 0) t->done += uint64_t(st.st_size);
-          continue;
-        }
-#endif
-        FILE* in = fopen(from.c_str(), "rb");
-        FILE* out = in ? fopen(to.c_str(), "wb") : nullptr;
-        bool ok = in && out;
-        for (size_t n; ok && (n = fread(buf.data(), 1, buf.size(), in)) > 0;) {
-          ok = fwrite(buf.data(), 1, n, out) == n;
-          t->done += n;
-          if (t->cancel) break;
-        }
-        if (in) fclose(in);
-        if (out && fclose(out) != 0) ok = false;
-        if (!ok) return *error = "Could not copy " + rel + " (is there space left?).", false;
-      }
-      // A German, French, Italian or Spanish install (by its heroes4.exe): played in its language.
-      std::string lang;
-      if (!CheckExe(Unpack(), t, error, &lang)) return false;
-      if (!lang.empty()) {
-        fprintf(stderr, "installer: the game in %s\n", lang.c_str());
-        if (FILE* f = fopen((Unpack() + "/" + kGameLanguage).c_str(), "w")) {
-          fputs(lang.c_str(), f);
-          fclose(f);
-        }
-      }
-      return true;
-    }, Unpack());
-  }
-
-  // GOG's German, French, Italian and Spanish heroes4.exe of the same build (3.0 win11 GOG 0.2):
-  // the English one but for the PE header and bytes after a ret that no code reaches (none in the
-  // lifted code; their .rdata and .data the same), so they run the app's code as it is. The Polish
-  // one is another build (other addresses) and is not among them.
-  static constexpr std::pair<const char*, const char*> kExeAliases[] = {
-      {"b171788633a63c38e28016b379ae97e033c880d259a5103fd006adcfcd4e4c57", "de"},
-      {"a6f8d14af6add9e630addd37df29a7803f074f88fbc58a744817ae860cfa5701", "fr"},
-      {"6a3c699d2d3d6e96d8f6fdc9c17fde6e03126a3073d1b7a754cb51bd5b32a023", "it"},
-      {"bfc9eb079fbc3c74c879a9e90486479970f2a7cd450a6adad31ca12372809e93", "es"},
-  };
-
-  // heroes4.exe in `dir` is the English GOG 3.0 one or one of its aliases (kExeAliases): the app's
-  // code is made from it, and the game loads its data sections from the file (the data of another
-  // language works with it). `lang`: "" for the English one, else the alias's language.
-  // GOG's German installer (and an installed game folder) can name it "Heroes4.exe": on a file system
-  // that tells case apart (the browser's, Linux, Android) the app then finds no heroes4.exe. That name
-  // in any case becomes "heroes4.exe", the one the app and the game open.
-  static void LowercaseExeName(const std::string& dir) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    if (fs::exists(dir + "/heroes4.exe", ec)) return;
-    for (const auto& e : fs::directory_iterator(dir, ec)) {
-      std::string name = e.path().filename().string();
-      std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
-      if (name != "heroes4.exe") continue;
-      fs::rename(e.path(), dir + "/heroes4.exe", ec);
-      fprintf(stderr, "installer: %s renamed to heroes4.exe%s\n", e.path().filename().string().c_str(),
-              ec ? " (failed)" : "");
-      return;
-    }
-  }
-
-  static bool CheckExe(const std::string& dir, Task* t, std::string* error, std::string* lang = nullptr) {
-    t->SetPhase("Checking heroes4.exe");
-    LowercaseExeName(dir);
-    const ManifestFile* exe = FindInManifest("heroes4.exe");
-    Sha256 h;
-    std::vector<char> buf(1 << 20);
-    if (FILE* f = fopen((dir + "/heroes4.exe").c_str(), "rb")) {
-      for (size_t n; (n = fread(buf.data(), 1, buf.size(), f)) > 0;) h.Update(buf.data(), n);
-      fclose(f);
-    }
-    const std::string got = h.HexDigest();
-    if (lang) lang->clear();
-    if (exe && got == exe->sha256) return true;
-    for (const auto& [sha, code] : kExeAliases)
-      if (got == sha) {
-        if (lang) *lang = code;
-        return true;
-      }
-    *error = "This heroes4.exe is not one of GOG's Heroes IV: Complete 3.0 (win11 GOG 0.2) in English, "
-             "German, French, Italian or Spanish, which the app is made for. Other versions do not "
-             "work (another language's data does: then only heroes4.exe must be one of those).";
-    return false;
-  }
-
-  // A GOG installer in any language: its data with the English heroes4.exe (the one it has, if it is
-  // that, else `english` put beside it); another language is marked in the game folder
-  // (kGameLanguage), as from GOG.
-  void StartUnpack(const PickedFile& exe, const PickedFile& bin, const PickedFile& english) {
-    fprintf(stderr, "installer: unpacking %s%s\n", exe.name.c_str(),
-            english.path.empty() ? "" : " (an English heroes4.exe beside it)");
-    Start([this, exe, bin, english](Task* t, std::string* error) -> bool {
-      t->SetPhase("Preparing");
-      RemoveTree(Unpack());  // an earlier, unfinished unpack (can take a while)
-      if (!EnoughSpace(Unpack(), error)) return false;
-      if (!inno::Extract(exe, bin, ScratchDir() + "/installer-links", Unpack(), t, error)) return false;
-      std::string exe_error, exe_lang;
-      if (!CheckExe(Unpack(), t, &exe_error, &exe_lang)) {
-        if (english.path.empty() || !CopyFile(english.path, Unpack() + "/heroes4.exe")) {
-          *error = "This installer's heroes4.exe is not one the app is made for (GOG's English, German, "
-                   "French, Italian or Spanish one). Put heroes4.exe from GOG's English version beside the "
-                   "installer files (or pick it with them), and the game plays in the "
-                   "installer's language.";
-          return false;
-        }
-        if (!CheckExe(Unpack(), t, error)) {
-          *error = "The heroes4.exe beside the installer is not one of those either.";
-          return false;
-        }
-      }
-      // Only heroes4.exe is checked: the installer checks its own files as it unpacks, and another
-      // language's has a set of its own (GOG's Polish one: fewer contest maps, no ddraw.dll...).
-      // English, or the installer's language (by its name; when the name does not say, by its own
-      // heroes4.exe if that was the English one or an alias, else "xx").
-      std::string lang = InstallerLanguage(exe.name);
-      if (lang == "xx" && exe_error.empty()) lang = exe_lang;
-      if (!lang.empty()) {
-        fprintf(stderr, "installer: the game in %s\n", lang.c_str());
-        if (FILE* f = fopen((Unpack() + "/" + kGameLanguage).c_str(), "w")) {
-          fputs(lang.c_str(), f);
-          fclose(f);
-        }
-      }
-      return true;
-    }, Unpack());
-  }
-
-  static bool CopyFile(const std::string& from, const std::string& to) {
-    FILE* in = fopen(from.c_str(), "rb");
-    FILE* out = in ? fopen(to.c_str(), "wb") : nullptr;
-    bool ok = in && out;
-    std::vector<char> buf(1 << 20);
-    for (size_t n; ok && (n = fread(buf.data(), 1, buf.size(), in)) > 0;) ok = fwrite(buf.data(), 1, n, out) == n;
-    if (in) fclose(in);
-    if (out && fclose(out) != 0) ok = false;
-    return ok;
-  }
-
-  bool EnoughSpace(const std::string& dir, std::string* error) {
-    uint64_t have = 0;
-    for (const ManifestFile& f : Manifest()) {
-      FILE* fp = fopen((dir + "/" + f.path).c_str(), "rb");
-      if (!fp) continue;
-      fseek(fp, 0, SEEK_END);
-      have += uint64_t(std::max(0L, ftell(fp)));
-      fclose(fp);
-    }
-    const uint64_t need = ManifestBytes() - std::min(have, ManifestBytes()) + kSlack;
-    const long long free = FreeBytes(files_);
-    if (free >= 0 && uint64_t(free) < need) {
-      *error = "Not enough free space: the game needs " + Megabytes(need) + ", there is " +
-               Megabytes(uint64_t(free)) + ".";
-      return false;
-    }
-    return true;
   }
 
   void Start(std::function<bool(Task*, std::string*)> job, const std::string& out) {
@@ -982,23 +537,8 @@ class Installer {
   void Finish() {
     worker_.join();
     if (picked_) EndPickedFiles(), picked_ = false;
-    if (listing_languages_) {  // signed in: which language (only English: at once)
-      listing_languages_ = false;
-      if (ok_ && gog_langs_.size() > 1) screen_ = Screen::Language;
-      else if (ok_) StartGogDownload("en-US");
-      else if (task_->cancel) screen_ = Screen::Menu;
-      else ShowError(error_);
-      return;
-    }
-    if (ok_ && (out_ == files_ + "/game" || rename(out_.c_str(), (files_ + "/game").c_str()) == 0)) {
+    if (ok_) {
       fprintf(stderr, "installer: game installed into %s/game\n", files_.c_str());
-      for (const std::string& p : own_installer_) {
-        if (std::remove(p.c_str()) == 0) fprintf(stderr, "installer: removed %s\n", p.c_str());
-        // And macOS's "._" metadata beside it (copied to a FAT/exFAT card from a Mac).
-        const size_t slash = p.rfind('/');
-        if (slash != std::string::npos) std::remove((p.substr(0, slash + 1) + "._" + p.substr(slash + 1)).c_str());
-      }
-      own_installer_.clear();
       screen_ = Screen::Done;
 #if defined(__EMSCRIPTEN__)
       // The browser: the page takes over from here (index.html: it loads again, at the next
@@ -1049,22 +589,12 @@ class Installer {
     y += ch * 0.9f;
     ui_.Color(236, 228, 214);
     if (screen_ == Screen::Menu) {
-      const bool resume = IsDirectory(Download());
       y = ui_.Paragraph(y, ui_.T(
-          "The game files are needed once ({1}). Use your GOG copy of Heroes of Might and Magic "
-          "IV: Complete. GOG's English, German, French, Italian and Spanish installers work as they "
-          "are; another language's needs the English heroes4.exe beside it.",
+          "The game files are needed once ({1}). This app runs the mod version: import its data "
+          "archive (.zip: the mod's folder with h4mod.exe in it).",
           {Megabytes(ManifestBytes())}), 0.95f);
       y += ch * 0.9f;
-      if (CanSignInToGog()) {
-        y = ui_.AddButton(kGog, y, resume ? "Continue the GOG.com download"
-                                          : "Sign in to GOG.com and download", 38) + ch * 1.1f;
-      }
 #if !defined(H4_SWITCH_APP)
-      y = ui_.AddButton(kFiles, y, "Install from GOG installer files", 38) + ch * 1.1f;
-#endif
-#if !defined(H4_SWITCH_APP)
-      y = ui_.AddButton(kFolder, y, "Use an installed game (its folder)", 38) + ch * 1.1f;
       y = ui_.AddButton(kZip, y, "Import a data archive (.zip)", 38, 1) + ch * 1.6f;
 #else
       y += ch * 0.2f;
@@ -1072,58 +602,31 @@ class Installer {
       ui_.Color(182, 172, 154);
       y = ui_.Paragraph(y,
 #if defined(__ANDROID__)
-          ui_.T("Installer files: setup_heroes_of_might_and_magic_4_complete_...exe and its -1.bin "
-                "(pick both, or adb push them to {1}). Or pick a .zip holding the game's files (the "
-                "mod's folder with h4mod.exe works too), or adb push a ready \"game\" folder there.",
+          ui_.T("Put the data archive (.zip: the mod's folder with h4mod.exe in it) anywhere the "
+                "file picker can see it (e.g. Download), then pick it. Or adb push a ready \"game\" "
+                "folder to {1}.",
                 {files_})
 #elif defined(H4_SWITCH_APP)
-          "Install the game on a computer from your GOG library (gog.com > Games > Heroes of "
-          "Might and Magic IV: Complete), then copy its folder (the one with heroes4.exe) to the "
-          "SD card as\n" + SdPath(files_) + "/game\nand start the game again."
+          "Copy the mod's folder (with h4mod.exe in it) to the SD card as\n" + SdPath(files_) +
+          "/game\nand start the game again."
 #elif defined(H4_WEB_APP)
-          "Download the Windows installer from your GOG library (gog.com > Games > Heroes of Might "
-          "and Magic IV: Complete): setup_heroes_of_might_and_magic_4_complete_...exe and its "
-          "-1.bin, then pick both. Or pick the folder of a game installed on this computer. The "
-          "game files are kept in this browser's storage; nothing is uploaded."
+          "Pick the mod's data archive (.zip: the mod's folder with h4mod.exe in it). The game "
+          "files are kept in this browser's storage; nothing is uploaded."
 #elif defined(H4_DESKTOP_APP)
-          "Download the Windows installer from your GOG library (gog.com > Games > Heroes of Might "
-          "and Magic IV: Complete): setup_heroes_of_might_and_magic_4_complete_...exe and its "
-          "-1.bin. In ~/Downloads they are found by themselves; or pick both. Or put a ready "
-          "\"game\" folder in " + files_ + "."
+          ui_.T("Pick the mod's data archive (.zip: the mod's folder with h4mod.exe in it). Or put "
+                "a ready \"game\" folder in {1}.",
+                {files_})
 #else
-          "Installer files: setup_heroes_of_might_and_magic_4_complete_...exe and its -1.bin "
-          "(pick both, or copy them to the app in Finder or Files: On My iPhone > Heroes IV). "
-          "Or copy a ready \"game\" folder there."
+          ui_.T("Import the mod's data archive (.zip: the mod's folder with h4mod.exe in it). Or "
+                "copy a ready \"game\" folder to the app (On My iPhone > Heroes IV).")
 #endif
       , 0.85f);
-      if (!LoadToken().empty() || resume) {
-        y += ch * 0.9f;
-        y = ui_.AddButton(kSignOut, y, "Forget GOG sign-in", 30, 2);
-      }
-    } else if (screen_ == Screen::Language) {
-      ui_.Color(232, 220, 190);
-      y = ui_.Paragraph(y, ui_.T("The game's language:"));
-      y += ch * 0.5f;
-      ui_.Color(200, 190, 170);
-      y = ui_.Paragraph(y, ui_.T("GOG's own versions. Translations from ReHoMM4-translations "
-                                 "(Ukrainian and others) work with English only."));
-      y += ch;
-      for (size_t i = 0; i < gog_langs_.size(); i++) {
-        ui_.AddButton(kLanguage0 + int(i), y, LanguageName(gog_langs_[i]), 26);
-        y += ch * 3.7f;
-      }
-      ui_.AddButton(kBack, y + ch * 0.5f, "Back", 24);
-    } else if (screen_ == Screen::Picking && picking_folder_) {
-      ui_.Color(232, 220, 190);
-      y = ui_.Paragraph(y, ui_.T("Pick the folder Heroes IV is installed in (with heroes4.exe)."));
-      y += ch;
-      y = Indeterminate(y);
     } else if (screen_ == Screen::Picking) {
       ui_.Color(232, 220, 190);
-      y = ui_.Paragraph(y, ui_.T("Pick both installer files:"));
+      y = ui_.Paragraph(y, ui_.T("Pick the mod's data archive (.zip):"));
       y += ch * 0.5f;
       ui_.Color(200, 190, 170);
-      y = ui_.Paragraph(y, ui_.T("setup_heroes_of_might_and_magic_4_complete_...exe\nand its ...-1.bin"));
+      y = ui_.Paragraph(y, ui_.T("The archive holds the mod's folder (with h4mod.exe in it)."));
       y += ch;
       y = Indeterminate(y);
     } else if (screen_ == Screen::Busy) {
@@ -1256,15 +759,11 @@ class Installer {
   std::string files_, autostart_;
   Ui ui_;
   Screen screen_ = Screen::Menu;
-  gog::Session session_;
   std::unique_ptr<Task> task_;
   std::thread worker_;
   std::atomic<bool> finished_{false};
-  bool ok_ = false, picked_ = false, picking_folder_ = false, picking_zip_ = false;
-  bool quit_ = false;                  // closed (the window, or ✕ on the Mac and Linux)
-  bool listing_languages_ = false;     // the job after signing in: GOG's languages
-  std::vector<std::string> gog_langs_;  // they, for Screen::Language
-  std::vector<std::string> own_installer_;  // the installer's files in files_, removed when done
+  bool ok_ = false, picked_ = false, picking_zip_ = false;
+  bool quit_ = false;  // closed (the window, or ✕ on the Mac and Linux)
   std::string error_, out_;
 };
 
@@ -1275,8 +774,7 @@ std::string RunInstaller(const std::string& files_dir, const std::string& autost
   // and importing removes that folder first (StartZipImport's RemoveTree).
   const std::filesystem::path game = std::filesystem::path(files_dir) / "game";
   std::error_code ec;
-  const bool has_exe = std::filesystem::exists(game / "h4mod.exe", ec) ||
-                       std::filesystem::exists(game / "heroes4.exe", ec);
+  const bool has_exe = std::filesystem::exists(game / "h4mod.exe", ec);
   if (IsDirectory(files_dir + "/game") && has_exe) return files_dir + "/game";
   Installer in(files_dir, autostart);
   return in.Run();

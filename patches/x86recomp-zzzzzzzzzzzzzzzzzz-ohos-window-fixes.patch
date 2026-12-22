@@ -1,0 +1,335 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4d98779..3f7f2dd 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -31,7 +31,7 @@ set(DXVK_NATIVE_DIR "" CACHE PATH "dxvk-native install prefix")
+ # raised by a fault is rethrown as if the faulting instruction had made a
+ # call (runtime/platform.h); that needs a frame record in every function
+ # that can fault on guest memory, leaf functions included.
+-if(APPLE OR ANDROID)  # Android: the same redirect (platform.h)
++if(APPLE OR ANDROID OR OHOS)  # Android, HarmonyOS: the same redirect (platform.h)
+   set(RECOMP_FAULT_FRAME_FLAGS -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer
+       CACHE INTERNAL "")
+ else()
+@@ -66,10 +66,10 @@ endif()
+ # initial-exec TLS there. Its default may allocate a thread's block on that
+ # thread's first access: a first access in the fault handler is a known
+ # risk on Android (not yet seen).
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT OHOS)
+   add_compile_options(-ftls-model=initial-exec)
+ endif()
+-if(NOT APPLE AND NOT ANDROID)
++if(NOT APPLE AND NOT ANDROID AND NOT OHOS)
+   string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,--no-undefined")
+ endif()
+ 
+@@ -244,7 +244,7 @@ set(_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/gfx_shaders")
+ # Android: many mobile GPUs (Mali) lack Vulkan's shaderClipDistance, so the
+ # fixed-function user clip planes are left out there (gpu_device.cpp).
+ set(_ff_defines "")
+-if(ANDROID)
++if(ANDROID OR OHOS)
+   set(_ff_defines -DNO_CLIP_DISTANCE)
+ endif()
+ set(_shader_name_vert kFfVert)
+diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
+index 9ce485b..4a40f71 100644
+--- a/src/runtime/gfx/gpu_device.cpp
++++ b/src/runtime/gfx/gpu_device.cpp
+@@ -699,7 +699,7 @@ class GpuDevice final : public Device {
+     const char* entry = "main";
+     size_t vs_size = sizeof kFfVert, fs_size = sizeof kFfFrag;
+ #endif
+-#if defined(__ANDROID__)
++#if defined(__ANDROID__) || defined(__OHOS__)
+     // Without shaderClipDistance (Mali and other mobile GPUs): ff.vert is
+     // built without user clip planes there (NO_CLIP_DISTANCE), so SetClipPlane
+     // does nothing on Android. 2D (DirectDraw) games never use them.
+@@ -838,7 +838,7 @@ class GpuDevice final : public Device {
+     // Android: a present (vkQueuePresentKHR) is a SurfaceFlinger binder
+     // transaction, costly on the game thread at the game's own rate: there
+     // the presenting thread shows one frame per refresh even with mailbox.
+-#if defined(__ANDROID__)
++#if defined(__ANDROID__) || defined(__OHOS__)
+     constexpr bool kMailboxOnGameThread = false;
+ #else
+     constexpr bool kMailboxOnGameThread = true;
+diff --git a/src/runtime/hle/ddraw.cpp b/src/runtime/hle/ddraw.cpp
+index d9624b2..6e0d612 100644
+--- a/src/runtime/hle/ddraw.cpp
++++ b/src/runtime/hle/ddraw.cpp
+@@ -988,7 +988,8 @@ HLE_NAMED("ddraw.dll", "IDirectDrawSurface7::Blt", DDS7_Blt, 6) {
+   bool zfill = flags & 0x2000000;     // DDBLT_DEPTHFILL
+   uint32_t fillv = fx ? G<guest::DDBLTFX>(fx)->dwFillColor : 0;
+   guest::RECT sr = src ? ReadRect(srect, *src) : guest::RECT{};
+-  return BltImpl(*dst, ReadRect(drect, *dst), src, sr, key, keyval, fill, zfill, fillv);
++  guest::RECT dr = ReadRect(drect, *dst);
++  return BltImpl(*dst, dr, src, sr, key, keyval, fill, zfill, fillv);
+ }
+ 
+ HLE_NAMED("ddraw.dll", "IDirectDrawSurface7::BltFast", DDS7_BltFast, 6) {
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 4aea8d3..60ea164 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -184,12 +184,6 @@ Window* Win(uint32_t hwnd) {
+   return it == g_windows.end() || it->second.destroyed ? nullptr : &it->second;
+ }
+ 
+-uint32_t win_proc_of(uint32_t hwnd) {
+-  std::lock_guard<std::recursive_mutex> l(g_mu);
+-  auto it = g_windows.find(hwnd);
+-  return it == g_windows.end() ? 0 : it->second.wndproc;
+-}
+-
+ // Frame sizes for a top-level style: border on each side, caption on top.
+ void FrameSize(uint32_t style, int* border, int* caption) {
+   bool framed = style & (WS_CAPTION | WS_THICKFRAME);
+@@ -236,8 +230,6 @@ uint32_t Send(uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp) {
+             msg, hwnd, w->tid, CurrentThread()->tid);
+     proc = w->wndproc;
+   }
+-  std::fprintf(stderr, "MSG hwnd=%08X msg=%04X wp=%08X lp=%08X proc=%08X\n",
+-               hwnd, msg, wp, lp, proc);
+   Ctx& c = CurrentThread()->ctx;
+   // A window procedure is guest UI code: the game may walk an object it has
+   // already freed (combat teardown). Recover from that fault by dropping this
+@@ -704,7 +696,10 @@ void HandleSdlEvent(const SDL_Event& e) {
+       bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+       int ox, oy;
+       WindowOrigin(h, &ox, &oy);
+-      int x = g_mouse_x - ox, y = g_mouse_y - oy;  // where motion left it
++      // A scripted click is where the script put the pointer (its event says so); g_mouse_x
++      // may have been moved by the host's own mouse since, which is not where the click is.
++      int x = e.button.which == kTestPointer ? int(e.button.x) : g_mouse_x - ox;
++      int y = e.button.which == kTestPointer ? int(e.button.y) : g_mouse_y - oy;
+       if (e.button.button >= 1 && e.button.button <= 8) {
+         const uint8_t bit = uint8_t(1 << (e.button.button - 1));
+         if (down && g_pointer_out && g_bounds_on) {
+@@ -1040,7 +1035,7 @@ void EnsureSdlVideo() {
+     // A phone or tablet held upright: the games are landscape (their window
+     // turns the device), so the desktop is the landscape one.
+     float mw = float(m->w), mh = float(m->h);
+-#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
++#if defined(__ANDROID__) || defined(__OHOS__) || (defined(__APPLE__) && TARGET_OS_IOS)
+     if (mw < mh) std::swap(mw, mh);
+ #endif
+     g_display_w = g_desktop_w = int(std::lround(mw * d * (1.0f - il - ir))) & ~1;
+@@ -1168,6 +1163,7 @@ void InjectTestInput() {
+         e.button.button = right ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+         e.button.down = true;
+         e.button.clicks = 1;
++        e.button.which = kTestPointer;  // (an app's wake motion skips the script's pointer: no swipe)
+         q.push_back({t, e});
+         e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+         e.button.down = false;
+@@ -1209,16 +1205,35 @@ void InjectTestInput() {
+   if (!id) return;
+   // At most one motion per pump, so each lands in its own game frame.
+   bool moved = false;
++  // Where the script last put the pointer, in client coordinates. A scripted click is at that
++  // place: g_mouse_x may already be on the host's pointer (the app's wake motion sets it).
++  static int test_px = -1, test_py = -1;
+   while (next < q.size() && q[next].t <= t) {
+     SDL_Event e = q[next].e;
++    const uint32_t hwnd = HwndForSdl(id);
++    int ox = 0, oy = 0;
++    if (hwnd) WindowOrigin(hwnd, &ox, &oy);
+     if (e.type == SDL_EVENT_MOUSE_MOTION) {
+       if (moved) break;
+       moved = true;
+       e.motion.windowID = id;
++      HandleSdlEvent(e);
++      test_px = g_mouse_x - ox;
++      test_py = g_mouse_y - oy;
++      next++;
++      continue;
+     } else if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) {
+       e.key.windowID = id;
+     } else {
+       e.button.windowID = id;
++      // The app's own controls see the event before the game and take a click where the pointer is:
++      // a real event says where; a scripted click is at the pointer last placed ("pointer").
++      if (test_px < 0) {
++        test_px = g_mouse_x - ox;
++        test_py = g_mouse_y - oy;
++      }
++      e.button.x = float(test_px);
++      e.button.y = float(test_py);
+     }
+     HandleSdlEvent(e);
+     next++;
+@@ -1941,11 +1956,26 @@ void SetExclusiveMode(uint32_t hwnd, int w, int h) {
+     std::lock_guard<std::recursive_mutex> l(g_mu);
+     Window* win = Win(hwnd);
+     if (!win) return;
++    const bool mode_changed = w && (win->mode_w != w || win->mode_h != h);
+     win->mode_w = w;
+     win->mode_h = h;
+     sdl = win->fullscreen ? nullptr : win->sdl;
++    // A display-mode change in exclusive mode: the screen the game paints is
++    // another one now (its client area follows the mode, not the host window).
++    // A windowed resize brings SDL's own exposed/size events and with them a
++    // WM_PAINT; a fullscreen window keeps its size, so repaint it here.
++    if (mode_changed && win->fullscreen && win->visible && !win->destroyed)
++      Invalidate(*win, nullptr);
++  }
++  if (sdl && w) {
++    // Tell the host the new client aspect before resizing: the window already has the aspect
++    // hint MakeResizable set for the old size, and an X11 window manager that honours
++    // WM_NORMAL_HINTS PAspect would otherwise fit the new size to the old aspect (a 1280x1024
++    // resize asked with a 4:3 hint became 1280x960, and 1200x960 once the hint followed to 5:4).
++    const float aspect = float(w) / float(h);
++    SDL_SetWindowAspectRatio(sdl, aspect, aspect);
++    SDL_SetWindowSize(sdl, ToPoints(sdl, w), ToPoints(sdl, h));
+   }
+-  if (sdl && w) SDL_SetWindowSize(sdl, ToPoints(sdl, w), ToPoints(sdl, h));
+   UpdateFullscreen(hwnd);
+ }
+ 
+@@ -2113,8 +2143,6 @@ HLE("user32.dll", CreateWindowExA, 12) {
+     std::lock_guard<std::recursive_mutex> l(g_mu);
+     g_windows[hwnd] = std::move(win);
+   }
+-  std::fprintf(stderr, "CREATE hwnd=%08X cls=%s title=\"%s\" proc=%08X\n",
+-               hwnd, cls.c_str(), GStr(title_va).c_str(), win_proc_of(hwnd));
+   RECOMP_TRACE("  CreateWindowExA(%s, \"%s\", style %08X, %d,%d %dx%d) -> %X\n",
+             cls.c_str(), GStr(title_va).c_str(), style, x, y, w, h, hwnd);
+ 
+@@ -2160,12 +2188,8 @@ HLE("user32.dll", DestroyWindow, 1) {
+   uint32_t hwnd = Arg(c, 0);
+   {
+     std::lock_guard<std::recursive_mutex> l(g_mu);
+-    if (!Win(hwnd)) {
+-      std::fprintf(stderr, "DESTROY hwnd=%08X (not live)\n", hwnd);
+-      return 0;
+-    }
++    if (!Win(hwnd)) return 0;
+   }
+-  std::fprintf(stderr, "DESTROY hwnd=%08X\n", hwnd);
+   Send(hwnd, WM_DESTROY, 0, 0);
+   Send(hwnd, WM_NCDESTROY, 0, 0);
+   std::lock_guard<std::recursive_mutex> l(g_mu);
+@@ -2527,22 +2551,49 @@ HLE("user32.dll", GetWindowLongA, 2) {
+ }
+ 
+ HLE("user32.dll", SetWindowLongA, 3) {
+-  std::lock_guard<std::recursive_mutex> l(g_mu);
+-  Window* w = Win(Arg(c, 0));
++  uint32_t hwnd = Arg(c, 0);
+   int32_t idx = int32_t(Arg(c, 1));
+   uint32_t v = Arg(c, 2), old = 0;
+-  if (!w) return 0;
+-  switch (idx) {
+-    case GWL_WNDPROC: old = w->wndproc; w->wndproc = v; return old;
+-    case GWL_HWNDPARENT: old = w->parent; w->parent = v; return old;
+-    case GWL_STYLE: old = w->style; w->style = v; return old;
+-    case GWL_EXSTYLE: old = w->exstyle; w->exstyle = v; return old;
+-    case GWL_USERDATA: old = w->userdata; w->userdata = v; return old;
+-    case GWL_ID: old = w->id; w->id = v; return old;
++  SDL_Window* sdl = nullptr;
++  int cw = 0, ch = 0;
++  bool reframed = false;
++  {
++    std::lock_guard<std::recursive_mutex> l(g_mu);
++    Window* w = Win(hwnd);
++    if (!w) return 0;
++    switch (idx) {
++      case GWL_WNDPROC: old = w->wndproc; w->wndproc = v; return old;
++      case GWL_HWNDPARENT: old = w->parent; w->parent = v; return old;
++      case GWL_STYLE: {
++        old = w->style;
++        int cw0, ch0;
++        ClientSize(*w, &cw0, &ch0);
++        w->style = v;
++        ClientSize(*w, &cw, &ch);
++        // The style decides the frame, the frame the client area: a style
++        // change that grows or shrinks the client resizes the host window
++        // and tells the window about it, as Windows does. Programs lay
++        // their views out from that message, so a silent change leaves
++        // them with the old client size.
++        if (cw != cw0 || ch != ch0) {
++          reframed = true;
++          sdl = w->mode_w || w->fullscreen ? nullptr : w->sdl;
++        }
++        break;
++      }
++      case GWL_EXSTYLE: old = w->exstyle; w->exstyle = v; return old;
++      case GWL_USERDATA: old = w->userdata; w->userdata = v; return old;
++      case GWL_ID: old = w->id; w->id = v; return old;
++    }
++    if (idx >= 0 && uint32_t(idx) + 4 <= w->extra.size()) {
++      std::memcpy(&old, w->extra.data() + idx, 4);
++      std::memcpy(w->extra.data() + idx, &v, 4);
++    }
+   }
+-  if (idx >= 0 && uint32_t(idx) + 4 <= w->extra.size()) {
+-    std::memcpy(&old, w->extra.data() + idx, 4);
+-    std::memcpy(w->extra.data() + idx, &v, 4);
++  if (reframed) {
++    if (sdl) SDL_SetWindowSize(sdl, ToPoints(sdl, cw), ToPoints(sdl, ch));
++    UpdateFullscreen(hwnd);
++    Send(hwnd, WM_SIZE, 0, MkLparam(cw, ch));
+   }
+   return old;
+ }
+diff --git a/src/runtime/platform.cpp b/src/runtime/platform.cpp
+index eefee80..d3033ff 100644
+--- a/src/runtime/platform.cpp
++++ b/src/runtime/platform.cpp
+@@ -32,11 +32,13 @@
+ #include <sys/prctl.h>
+ #endif
+ #if defined(__ANDROID__) && defined(__aarch64__)
++// (OpenHarmony's bits/signal.h already defines ESR_MAGIC and struct
++// esr_context, so including the uapi header as well redefines them.)
+ #include <asm/sigcontext.h>  // ESR_MAGIC, struct esr_context
+ #endif
+ #if defined(_WIN32)
+ #include <cstdio>
+-#elif defined(__ANDROID__) || defined(__SWITCH__)
++#elif defined(__ANDROID__) || defined(__SWITCH__) || defined(__OHOS__)
+ #if !defined(__SWITCH__)
+ #include <dlfcn.h>
+ #endif
+@@ -50,7 +52,7 @@
+ 
+ // Bionic has no getcontext/makecontext, and iOS has them only as
+ // deprecated stubs: there the stack switch is a few instructions of arm64.
+-#if defined(__aarch64__) && (defined(__ANDROID__) || defined(__SWITCH__) || \
++#if defined(__aarch64__) && (defined(__ANDROID__) || defined(__SWITCH__) || defined(__OHOS__) || \
+                              (defined(__APPLE__) && !TARGET_OS_OSX))
+ #define RECOMP_ASM_STACK_SWITCH 1
+ #endif
+@@ -293,7 +295,7 @@ bool RedirectToCall(void* uc, void (*fn)()) {
+   ss.__lr = ss.__pc + 4;
+   ss.__pc = reinterpret_cast<uint64_t>(fn);
+   return true;
+-#elif defined(__ANDROID__) && defined(__aarch64__)
++#elif (defined(__ANDROID__) || defined(__OHOS__)) && defined(__aarch64__)
+   auto& mc = static_cast<ucontext_t*>(uc)->uc_mcontext;
+   mc.regs[30] = mc.pc + 4;  // as on Darwin: lr inside the faulting instruction
+   mc.pc = reinterpret_cast<uint64_t>(fn);
+@@ -308,7 +310,7 @@ bool RedirectToCall(void* uc, void (*fn)()) {
+ #if defined(_WIN32)
+ int Backtrace(void**, int) { return 0; }
+ void BacktraceSymbolsFd(void* const*, int, int) {}
+-#elif defined(__ANDROID__) || defined(__SWITCH__)
++#elif defined(__ANDROID__) || defined(__SWITCH__) || defined(__OHOS__)
+ namespace {
+ struct UnwindState {
+   void** frames;
+diff --git a/src/runtime/platform.h b/src/runtime/platform.h
+index 0c985de..a1c04ef 100644
+--- a/src/runtime/platform.h
++++ b/src/runtime/platform.h
+@@ -144,7 +144,7 @@ FaultContext ReadFaultContext(const void* uc);
+ // the signal frame into the interrupted code. glibc's unwinder steps
+ // through the kernel's signal trampoline; Darwin's does not. Android's
+ // LLVM libunwind is not relied on to: it takes the Darwin path.
+-#if defined(__APPLE__) || defined(__ANDROID__) || defined(_WIN32)
++#if defined(__APPLE__) || defined(__ANDROID__) || defined(__OHOS__) || defined(_WIN32)
+ inline constexpr bool kThrowThroughSignalFrames = false;
+ #else
+ inline constexpr bool kThrowThroughSignalFrames = true;

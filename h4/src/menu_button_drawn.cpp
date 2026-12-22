@@ -100,7 +100,7 @@ std::string g_tip;                 // the tooltip shown under ("" none): the ico
 std::vector<h4::app_ui::MenuHit> g_menu_hits;  // kMenu: the banners' buttons in g_gear
 bool g_home = false;               // g_gear are the main menu's banners (else the plates)
 std::string g_gear_lang;           // the language g_gear's words are in
-float g_point_x = -1, g_point_y = -1;  // the pointer (window x, y), for the tooltips
+std::atomic<float> g_point_x{-1}, g_point_y{-1};  // the pointer (window x, y), for the tooltips
 uint64_t g_point_ms = 0;               // when it last moved
 h4::app_ui::Panel g_panel;    // the settings, or what they opened
 bool g_open = false;          // the panel is shown (else ⚙)
@@ -363,9 +363,10 @@ bool OnWindowEvent(void*, SDL_Event* e) {
   float x = 0, y = 0;
   {
     // Where the game's pointer last moved (touches move it with no move of SDL's own mouse,
-    // whose state stays at 0, 0), else SDL's.
-    std::lock_guard<std::mutex> l(g_mu);
-    x = g_point_x, y = g_point_y;
+    // whose state stays at 0, 0), else SDL's. No g_mu here: SDL calls this watch inside
+    // SDL_SetWindowFullscreen, and the settings' click that asked for the switch holds g_mu
+    // (waiting on it here deadlocked the main thread).
+    x = g_point_x.load(), y = g_point_y.load();
   }
   if (x < 0 || y < 0) SDL_GetMouseState(&x, &y);
   m.motion.x = x;
@@ -449,6 +450,8 @@ bool OpenUrl(const std::string& url) {
   }
   std::thread([pid] { waitpid(pid, nullptr, 0); }).detach();
   return true;
+#elif defined(H4_OHOS_APP)
+  return SDL_OpenURL(url.c_str());  // the browser (OpenHarmony's SDL supports it)
 #elif defined(H4_WEB_APP)
   // A new tab (from the page's thread, not waited for: it may be waiting for g_mu); a browser that
   // blocks it (the click was a moment ago, on another thread) gets the address said instead.
@@ -514,6 +517,12 @@ bool Newer(std::string a, std::string b) {
   return x > y;
 }
 
+// Our fork's releases (What's new?, the update check) and the upstream project's. (Also for the
+// builds without the update check: the about page and the release notes link to them.)
+const char* const kReleasesPage = "https://github.com/ababyq/ReHoMM4/releases";
+const char* const kUpstreamPage = "https://github.com/evilHazzarD/ReHoMM4";
+const char* const kCoffeePage = "https://ko-fi.com/hazzard";
+
 #if defined(H4_UPDATES)
 // This build's file in a release (reHoMM4-v<version><suffix>; 0.2: HeroesIV-<version>…).
 #if defined(H4_DRAWN_MAC) && defined(__aarch64__)
@@ -536,11 +545,6 @@ void SetUpd(Upd u) {
   std::lock_guard<std::mutex> l(g_mu);
   g_upd = u;
 }
-
-// Our fork's releases (What's new, the update check) and the upstream project's.
-const char* const kReleasesPage = "https://github.com/ababyq/ReHoMM4/releases";
-const char* const kUpstreamPage = "https://github.com/evilHazzarD/ReHoMM4";
-const char* const kCoffeePage = "https://ko-fi.com/hazzard";
 
 // The latest release on GitHub against this app's version (a thread).
 void CheckForUpdates() {
@@ -1723,6 +1727,10 @@ void ShowLanguageButton(bool shown, int x, int y, int /*left: iOS only*/, bool n
         CheckForUpdates();
       }
 #endif
+      else if (p == "display") {
+        g_basics_page = 1;
+        ShowSettings();
+      }
       else ShowSettings();
     }
   }

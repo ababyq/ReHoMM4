@@ -24,11 +24,12 @@ for p in "$MOBILE_CACHE"/res/*.h4p; do [[ -f "$p" ]] || continue; cp "$p" "$D/";
 cat > "$D/README.txt" <<'TXT'
 Heroes of Might and Magic IV for Windows (ReHoMM4)
 
-This archive contains no game files. Unpack its contents directly into the GOG game's folder, beside
-heroes4.exe, then start ReHoMM4.exe. It does not replace the game files. Saves and settings are in
+This archive contains no game files. Unpack its contents directly into the mod's folder, beside
+h4mod.exe (this build only runs the mod version), then start ReHoMM4.exe. It does not replace the
+game files. Saves and settings are in
 %LOCALAPPDATA%\\ReHoMM4; save sync uses Documents\\ReHOMM4 (or `folder=` in player\\sync.conf).
 The older preview location %LOCALAPPDATA%\\ReHoMM4\\game also still works.
 TXT
-# Keep the archive flat: extract it directly into a GOG game's directory.
+# Keep the archive flat: extract it directly into the mod's directory.
 (cd "$D" && zip -qry "$OUT/HeroesIV-windows-x86_64.zip" .)
 echo "$TARGET: $OUT/HeroesIV-windows-x86_64.zip ($(du -sh "$OUT/HeroesIV-windows-x86_64.zip" | cut -f1))"

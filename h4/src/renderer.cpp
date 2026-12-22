@@ -57,6 +57,12 @@ void LoadRenderer(const std::string& data_dir) {
   g_dir = data_dir;
   const std::string c = ReadWord(data_dir + "/renderer");
   g_choice = c == "gpu" || c == "soft" ? c : "auto";
+#if defined(H4_OHOS_APP)
+  // OpenHarmony has no SDL_GPU backend yet (the runtime's GPU device cannot be made): the CPU
+  // (the runtime's soft device) draws the game. Kept as the choice so Settings agrees.
+  g_choice = "soft";
+  if (c != "soft") WriteWord(data_dir + "/renderer", "soft");
+#endif
   const bool soft = g_choice == "soft" || (g_choice == "auto" && AutoSoft());
   if (soft) setenv("H4_GFX", "soft", 0);  // (an H4_GFX of the environment wins)
   const char* gfx = std::getenv("H4_GFX");
@@ -89,7 +95,13 @@ void NotePresent(double ms) {
   }
 }
 
-std::vector<std::string> RendererChoices() { return {"auto", "gpu", "soft"}; }
+std::vector<std::string> RendererChoices() {
+#if defined(H4_OHOS_APP)
+  return {"soft"};  // GPU: no SDL_GPU backend yet (LoadRenderer)
+#else
+  return {"auto", "gpu", "soft"};
+#endif
+}
 
 std::string RendererChoice() {
   std::lock_guard<std::mutex> l(g_mu);

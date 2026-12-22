@@ -19,9 +19,9 @@ Heroes of Might and Magic IV: Complete, together with the Chinese mod **东方�
 recompiled to C++ and rendered with SDL3 + D3D/DXVK. **It is not an emulator**: no JIT, no
 interpreter, it starts and runs like a native app.
 
-arm64 phones and tablets, Android 10+. One APK, no root. A **Linux x86-64 desktop
-build** (`HeroesIV-linux-x86_64.tar.gz`) is also provided — see "Linux desktop build"
-below.
+arm64 phones and tablets, Android 10+. One APK, no root. A **Linux desktop build**
+(x86-64 and arm64, `.tar.gz` and single-file `.AppImage`) is also provided — see
+"Linux desktop build" below.
 
 ## Screenshots
 
@@ -69,8 +69,7 @@ be no Android version at all.
 
 - **Chinese interface**: the in-game settings panel and the first-run installer are fully
   translated; a Noto Sans SC subset is embedded, so Chinese is drawn by a real CJK font;
-- **First-run installer**: GOG sign-in and download, GOG installer files, an already installed
-  game folder, or **import a game data archive (.zip)**; the page is backed by a bestiary
+- **First-run installer**: **import the mod version's data archive (.zip)**; the page is backed by a bestiary
   collage of 72 creatures, with buttons and text enlarged for phone touch screens;
 - **Chinese mod support**: 东方卷轴 (EQmod / Equilibris 3.5) loads directly — its
   `8bpp16.fon` Chinese font, a fixed-address mod arena and 60 mod hooks;
@@ -137,20 +136,17 @@ be no Android version at all.
 
 ### 2. The game data (about 1 GB, once)
 
-The data archive (`reHoMM4-data-eqmod-utf8.zip`, about 1.04 GB, ~1 GB unpacked):
+This repository only supports the mod version (`h4mod.exe`). The data archive
+(`reHoMM4-data-eqmod-utf8.zip`, about 1.04 GB, ~1 GB unpacked):
 
 - **Baidu Netdisk**: [reHoMM4-data-eqmod-utf8.zip](https://pan.baidu.com/s/1ElN3RCxK6yii7NCSOnMHBw?pwd=6666),
-  extraction code `6666` (about 1.04 GB; install it with "Import a data archive (.zip)");
-- or make a zip from your GOG copy plus the 东方卷轴 mod (see below).
+  extraction code `6666` (about 1.04 GB).
 
-Once you have it, any of:
+Once you have it: put the data archive anywhere on the phone (e.g. `Download`), first start →
+**Import a data archive (.zip)** → pick it. You can also `adb push` a ready mod `game` folder
+(with `h4mod.exe` in it) into the app's private directory.
 
-1. **Import a .zip (recommended)**: put the data archive anywhere on the phone (e.g.
-   `Download`), first start → **Import a data archive (.zip)** → pick it;
-2. **An installed folder**: the data is already on the phone → **Use an installed game**;
-3. **From GOG**: **Sign in to GOG.com and download**, or **Install from GOG installer files**.
-
-The data is Heroes of Might and Magic IV: Complete plus the 东方卷轴 EQmod data, about 1 GB
+The data is the 东方卷轴 EQmod (based on Heroes of Might and Magic IV: Complete), about 1 GB
 unpacked; the installer puts it in
 `Android/data/games.hazzard.heroes4/files/game`.
 
@@ -170,29 +166,40 @@ unpacked; the installer puts it in
 Main menu → Multiplayer → **Direct TCP/IP**, enter the other side's IP address (same LAN or a
 reachable network).
 
-## Linux desktop build (x86-64)
+## Linux desktop build (x86-64 / arm64)
 
-The same code as the Android app (since 0.7.0, including everything in 0.6.17: the original
-parchment ribbon buttons with the new icons, the Chinese interface, the five settings tabs,
-cheats, ...), published as `HeroesIV-linux-x86_64.tar.gz`. On Linux the title screen's lower
-left shows the "设置" (Settings) parchment ribbon with the wheel icon; the map editor is an
-Android WebView app and is not part of the desktop build.
+The same code as the Android app (since 0.7.0 including the original parchment ribbon buttons
+with the new icons, the Chinese interface, the five settings tabs, cheats, ...), published as
+`HeroesIV-linux-x86_64.tar.gz` and `HeroesIV-linux-arm64.tar.gz`, plus the same content as
+single-file `HeroesIV-linux-x86_64.AppImage` and `HeroesIV-linux-arm64.AppImage`. On Linux the
+title screen's lower left shows the "设置" (Settings) parchment ribbon with the wheel icon; the
+map editor is an Android WebView app and is not part of the desktop build.
 
-1. Download and unpack `HeroesIV-linux-x86_64.tar.gz`; `cd ReHoMM4/`;
-2. run `./ReHoMM4`. On first start the built-in installer unpacks the GOG offline installer
-   from `~/Downloads` into `~/.local/share/ReHoMM4/game`; or put an existing game folder there
-   (it must contain `heroes4.exe` or `h4mod.exe`);
+1. Download and unpack the `.tar.gz` (or run the `.AppImage` directly after `chmod +x`; it
+   needs FUSE, or use `--appimage-extract-and-run`); `cd ReHoMM4/`;
+2. run `./ReHoMM4`. On first start the built-in installer imports the mod version's data
+   archive (`.zip`) into `~/.local/share/ReHoMM4/game`; or put a ready mod folder there
+   (it must contain `h4mod.exe`);
 3. saves and settings live in `~/.local/share/ReHoMM4/player`. Steam Deck notes are in the
    package's `README.txt` (`./install-desktop-entry.sh` adds it to the desktop menu).
 
-Requirements: x86-64 Linux, glibc ≥ 2.36 (Debian 12 / Ubuntu 23.10+ / SteamOS 3), X11 or
-XWayland (Wayland desktops) and a Vulkan driver; without Vulkan use
+The game's own display settings are used: in the game's Options → 显示 (Display) page pick a
+screen resolution (800×600 / 1024×768 / 1280×1024) and 全屏 (full screen). In windowed mode
+the window is exactly that size; on the full screen the 4:3 frame is scaled to fit and
+letterboxed. The change applies when you confirm, is stored in `player/layout` and
+`player/windowed`, and is restored at the next start (the first run is full screen). The
+desktop build no longer uses the phone build's "wide" stretch.
+
+Requirements: x86-64 or aarch64 Linux, glibc ≥ 2.36 (Debian 12 / Ubuntu 23.10+ / SteamOS 3),
+X11 or XWayland (Wayland desktops) and a Vulkan driver; without Vulkan use
 `SDL_RENDER_DRIVER=software ./ReHoMM4` (SDL's software renderer).
 
-Checked on WSLg (Windows 11 WSL2 desktop + Debian 12 rootfs, 2560×1600 fullscreen, software
-rendering): the 3DO intro movie plays; with the intro skipped the title screen appears with
-the Chinese interface and the bottom-left "设置" parchment ribbon with the wheel icon (the map
-editor is Android-only, so the desktop build has no editor button).
+Checked on WSLg (Windows 11 WSL2 desktop + Debian 12 rootfs, 2560×1600 screen, software
+rendering) with the x86-64 build: the 3DO intro movie, title screen, Chinese interface, ribbon
+buttons and icons; window/full-screen switching; windowed 800×600 ↔ 1280×1024 and 1024×768 →
+1280×1024 switches; full-screen 800×600 → 1024×768; and the saved resolution/full-screen state
+coming back after a restart. The arm64 package is built and its binaries verified as aarch64
+(no ARM machine here, so it has not been run yet).
 
 ## HarmonyOS status
 
@@ -209,8 +216,9 @@ large piece of work left for later.
 - Lenovo Legion Y700 (Lenovo TB323FU), Snapdragon 8 Elite, Android 16: title menu, settings,
   installer, zip import and playing all work;
 - Other arm64 Android 10+ devices should work as well — reports welcome;
-- Linux x86-64 desktop build: WSLg (Debian 12 rootfs) boot, intro and title screen (ribbon
-  buttons, new icons, Chinese interface) verified as described above; Steam Deck and other
+- Linux x86-64 desktop build: WSLg (Debian 12 rootfs, 2560×1600) boot, intro and title screen
+  plus window/full-screen switching, in-game resolution changes and saving/restoring them
+  (see above); the arm64 build is only built and ELF-checked, not run; Steam Deck and other
   real machines welcome reports.
 
 ## Known issues
@@ -233,12 +241,14 @@ cd platforms/android
 ./gradlew assembleRelease
 ```
 
-Linux x86-64 (the Steam Deck / desktop target) uses the upstream flow: fetch the cross
-dependencies with `platforms/deps.sh linux-x86_64`, build with `platforms/build.sh
-linux-x86_64` and pack with `platforms/linux/package.sh` (result in
+Linux desktop builds (`linux-x86_64` and `linux-arm64`; the Steam Deck is the former) use the
+upstream flow: fetch the cross dependencies with `platforms/deps.sh linux-x86_64`, build with
+`platforms/build.sh linux-x86_64` and pack with `platforms/linux/package.sh`, which makes the
+`.tar.gz` and then `platforms/linux/appimage.sh` makes the `.AppImage` (result in
 `.cache/outputs/linux-x86_64/dist/`). This build was configured in WSL (Ubuntu 22.04) with
 clang-14 + lld-14 and the Debian 12 sysroot (`platforms/linux/sysroot.py`), built with Ninja
-and packed by `platforms/linux/package.sh`.
+and packed by `platforms/linux/package.sh`; arm64 uses the aarch64 cross toolchain, and
+`platforms/linux/appimage.sh` fetches the matching `appimagetool` and runtime.
 
 The library sources are in `h4/`, the installer in `h4/src/install/`, the Chinese word list in
 `h4/ui_text/zh.json`, the embedded fonts in `h4/fonts/` — see the upstream documentation.

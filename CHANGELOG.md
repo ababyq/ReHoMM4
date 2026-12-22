@@ -2,6 +2,25 @@
 
 Each release's notes on GitHub are its section here (tools/release/make_release.sh). Newest first.
 
+## 0.7.1
+
+The Linux desktop builds now follow the game's own display settings: in the game's Options → 显示 page the resolution (800×600 / 1024×768 / 1280×1024) and 全屏 (full screen) work again — a window of exactly that size, or the game filling the screen scaled and centred — and the choice is saved and restored at the next start. An **arm64 (aarch64) Linux build** joins x86-64, both are also provided as single-file **AppImages**, and the Android APK is rebuilt from the same source. The **GOG installer support is removed**: the apps now only run the mod version (`h4mod.exe`), imported as the mod's data archive (`.zip`) or a ready mod folder. A HarmonyOS port is still not released (compile-time preparation only).
+
+**New / 新增**
+
+- **Linux 桌面版：游戏内的显示设置可用了。** 游戏「选项 → 显示」页的「屏幕分辨率」（800×600 / 1024×768 / 1280×1024）与「全屏」复选框在桌面版重新生效：窗口模式时窗口就是所选分辨率的大小（5:4 窗口不再被压成 4:3 的 1200×960），全屏时把 4:3 画面按比例放大到屏幕并留黑边；点确定立即生效（对话框、主菜单等按新尺寸重新排版并重画），选择写入 `player/layout`、`player/windowed`，下次启动自动恢复（上次是全屏则启动即全屏）。桌面版不再使用手机版的「宽屏」拉伸，屏幕分辨率就是游戏自己的分辨率。
+- **Linux ARM64 桌面版**（`HeroesIV-linux-arm64.tar.gz`，约 38 MB）：aarch64 构建，内容与 x86-64 包相同（同一份源码、`platforms/build.sh linux-arm64` 构建；已核对包内 `ReHoMM4` 与 `libSDL3.so.0` 均为 ARM aarch64，但本机没有 ARM 设备，尚未实机运行）。
+- **两种架构都有 AppImage**：`HeroesIV-linux-x86_64.AppImage`、`HeroesIV-linux-arm64.AppImage`（单文件，`platforms/linux/package.sh` 之后由 `platforms/linux/appimage.sh` 生成；运行需 FUSE，无 FUSE 时用 `--appimage-extract-and-run`）。
+- Android APK 与 Linux 包由同一提交（0.7.1）重建。
+
+**Changes / 改动**
+
+- **安装器移除了 GOG 支持**（登录、下载、导入 GOG 离线安装包）：现在只支持 Mod 版（`h4mod.exe`）——首次运行的安装器只导入 Mod 数据包（`.zip`）或已就绪的 Mod 文件夹；`heroes4.exe` 不再被接受。`README` 的安装说明相应更新。
+- h4：桌面版屏幕改用游戏自己的分辨率（800×600 / 1024×768 / 1280×1024，去掉 `wide` 拉伸）；`SwitchLayout` 同时改变屏幕并保存布局；游戏内「是否全屏」标志跟随宿主窗口；窗口模式切换分辨率/全屏后及时重画，`WM_SIZE` 时保持客户区大小；16 位 DIB 颜色掩码与 16/24/32 位之间的 `BitBlt` 转换；实现 `IDirectDrawClipper::GetClipList`（窗口版的画面经剪切器呈现）；`AdjustWindowRectEx` 移到运行时按真实窗口样式计算边框。
+- x86recomp 运行时：改变窗口样式时调整 SDL 窗口并补发 `WM_SIZE`/`WM_PAINT`；窗口模式设置显示模式时先设置 SDL 的宽高比提示再改窗口大小；`InvalidateRect`/`WM_PAINT` 与全屏切换后的重画；桌面设置点击不再与 SDL 事件监视死锁（指针位置改为原子变量）。
+- 鸿蒙（HarmonyOS）：加入编译期支持（`H4_OHOS_APP`：只接受 `h4mod.exe`、SDL pref 路径、仅软件渲染、信号报告、`platform_ohos.cpp` 等）；仍未发布鸿蒙包（无设备验证）。
+- `VERSION` 0.7.0 → 0.7.1；`README.md` / `README.en.md` 更新 Linux 桌面版（arm64、AppImage、窗口模式/全屏/分辨率）与 GOG 移除说明。
+
 ## 0.7.0
 
 A **Linux x86-64 desktop build** joins the Android APK: the same code as 0.6.17 (the title screen's original parchment ribbon buttons with the new hand-drawn icons — 地图编辑器 + 设置 on Android, the 设置 ribbon with the wheel icon on Linux; the map editor stays Android-only; the Chinese interface, the five settings tabs, cheats and the rest), packaged as `HeroesIV-linux-x86_64.tar.gz` (the Steam Deck / desktop target upstream). It ran and was checked on WSLg (Debian 12 rootfs, 2560×1600 fullscreen, SDL software renderer). A **HarmonyOS** port is not included yet: the DevEco Studio 6 / API 26 SDK is on the build machine, but there is no HarmonyOS device attached, and the current SDL 3.4.20, dxvk-native and x86recomp have no OpenHarmony platform layers (see the README's HarmonyOS section).

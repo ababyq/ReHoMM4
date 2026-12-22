@@ -1,0 +1,24 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 6933b83..5ae364c 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2366,6 +2366,19 @@ HLE("user32.dll", AdjustWindowRect, 3) {
+   return 1;
+ }
+ 
++// The extended form (the caller's ex-style and menu flag are not needed: a
++// window's frame follows its style, as for AdjustWindowRect).
++HLE("user32.dll", AdjustWindowRectEx, 4) {
++  uint32_t rc = Arg(c, 0);
++  int border, caption;
++  FrameSize(Arg(c, 1), &border, &caption);
++  Wr32(rc + 0, Rd32(rc + 0) - border);
++  Wr32(rc + 4, Rd32(rc + 4) - border - caption);
++  Wr32(rc + 8, Rd32(rc + 8) + border);
++  Wr32(rc + 12, Rd32(rc + 12) + border);
++  return 1;
++}
++
+ HLE("user32.dll", GetClientRect, 2) {
+   std::lock_guard<std::recursive_mutex> l(g_mu);
+   Window* w = Win(Arg(c, 0));

@@ -67,7 +67,10 @@ if(TARGET h4_lifted)
   # H4_SWITCH_APP: Nintendo Switch homebrew (platforms/build.sh switch): heroes4.elf, packed into an
   # .nro by platforms/switch/package.sh; the soft gfx device (no SDL_GPU there).
   option(H4_SWITCH_APP "Nintendo Switch homebrew build (platforms/build.sh switch)" OFF)
-  if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP)
+  # H4_OHOS_APP: HarmonyOS (platforms/ohos): libmain.so for SDL's OpenHarmony app shell, packed
+  # into a .hap beside README-harmonyos.md's project layout.
+  option(H4_OHOS_APP "HarmonyOS app build (platforms/ohos)" OFF)
+  if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP OR H4_OHOS_APP)
     # The in-app installer (src/install/installer.h): GOG download or the offline installer,
     # unpacked by innoextract (platforms/deps.sh builds it into the prefix).
     list(APPEND _h4_sources src/install/installer.cpp src/install/gog.cpp src/install/inno.cpp
@@ -136,6 +139,14 @@ if(TARGET h4_lifted)
     target_link_libraries(h4 PRIVATE log android ${H4_INNOEXTRACT} ${H4_LZMA} z)
     # ffmpeg's arm64 assembly addresses its tables directly (adrp): with the static ffmpeg in a
     # shared library, its symbols must bind inside it.
+    target_link_options(h4 PRIVATE "LINKER:-Bsymbolic")
+  elseif(H4_OHOS_APP)
+    # SDL's OpenHarmony app shell loads libmain.so and calls its SDL_main (SDL_main.h) in a thread.
+    add_library(h4 SHARED ${_h4_sources} src/install/platform_ohos.cpp
+                $<TARGET_OBJECTS:h4_lifted>)
+    set_target_properties(h4 PROPERTIES OUTPUT_NAME main)
+    target_compile_definitions(h4 PRIVATE H4_OHOS_APP=1)
+    target_link_libraries(h4 PRIVATE dl pthread ${H4_INNOEXTRACT} ${H4_LZMA} z)
     target_link_options(h4 PRIVATE "LINKER:-Bsymbolic")
   elseif(IOS)
     # A static app: runtime, HLE, SDL3 and ffmpeg all inside (platforms/README.md).
@@ -217,7 +228,7 @@ if(TARGET h4_lifted)
     target_link_libraries(h4 PRIVATE ws2_32)
   endif()
   target_link_libraries(h4 PRIVATE ${H4_ZLIB})  # the generator's maps are gzipped
-  if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP)
+  if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP OR H4_OHOS_APP)
     target_include_directories(h4 PRIVATE src ${H4_INNOEXTRACT_INCLUDE})
     # The translations (platforms/languages.py): the list the app starts with, and where the
     # latest release's list is (checked at every start).
@@ -238,7 +249,7 @@ if(TARGET h4_lifted)
   # map editor's and settings' emblems built in.
   include(cmake/menu_art.cmake)
   h4_menu_art(h4)
-  if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP)
+  if(ANDROID OR IOS OR H4_DESKTOP_APP OR H4_WINDOWS_APP OR H4_SWITCH_APP OR H4_OHOS_APP)
     # The settings' own fonts (src/app_ui/text.h): h4/fonts/*.ttf built in, drawn with stb_truetype.
     include(cmake/ui_fonts.cmake)
     h4_ui_fonts(h4)
